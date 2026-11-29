@@ -1,7 +1,7 @@
 # Live Alerts
 
 **Author:** [SixEyedVixen](https://github.com/SixEyedVixen)  
-**Target:** Windhawk (`windhawk.exe`)
+**Target:** Windhawk (`explorer.exe` isolated tool host — works in both Portable and Installed Windhawk)
 
 A deeply customizable Direct2D desktop overlay and HUD for Windows featuring **True Deep Sleep** idle parking, **Windows ETW Real Game FPS** monitoring (zero RTSS/Afterburner), and modular **Discord Phoenix (via Sunbird) + Desktop** integration across Tiers 1–3.
 

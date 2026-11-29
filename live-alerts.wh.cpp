@@ -5,7 +5,7 @@
 // @version         1.0.0
 // @author          SixEyedVixen
 // @github          https://github.com/SixEyedVixen
-// @include         windhawk.exe
+// @include         explorer.exe
 // @compilerOptions -DWIN32_LEAN_AND_MEAN -lole32 -loleaut32 -lshcore -ld2d1 -ldwrite -ldwmapi -lgdi32 -luser32 -lshell32 -lruntimeobject -lwindowscodecs -lsetupapi -lwinhttp -lpdh -lwinmm -ladvapi32 -lws2_32
 // @license         MIT
 // ==/WindhawkMod==
@@ -10234,14 +10234,17 @@ bool ExtractJsonBoolField(const std::string& json, const char* key, bool* out) {
 }
 
 bool IsDiscordProcessImage(const std::wstring& exePath, bool* outIsPhoenix = nullptr) {
+    const std::wstring lowerPath = ToLowerCopy(exePath);
     const std::wstring base = ToLowerCopy(BaseNameFromPath(exePath));
+    const bool pathIsPhoenix = lowerPath.find(L"discordphoenix") != std::wstring::npos ||
+                               lowerPath.find(L"sunbird") != std::wstring::npos;
     if (base == L"phoenix.exe") {
         if (outIsPhoenix) *outIsPhoenix = true;
         return true;
     }
     if (base == L"discord.exe" || base == L"discordptb.exe" ||
         base == L"discordcanary.exe" || base == L"discorddevelopment.exe") {
-        if (outIsPhoenix) *outIsPhoenix = false;
+        if (outIsPhoenix) *outIsPhoenix = pathIsPhoenix;
         return true;
     }
     return false;
@@ -10499,6 +10502,11 @@ void FocusOrLaunchDiscord() {
 
     wchar_t localApp[MAX_PATH] = {};
     if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, localApp))) {
+        const std::wstring phoenixExe = std::wstring(localApp) + L"\\DiscordPhoenix\\app\\Discord.exe";
+        if (GetFileAttributesW(phoenixExe.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            ShellExecuteW(nullptr, L"open", phoenixExe.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            return;
+        }
         const std::wstring sunbirdExe = std::wstring(localApp) + L"\\Sunbird\\sunbird.exe";
         if (GetFileAttributesW(sunbirdExe.c_str()) != INVALID_FILE_ATTRIBUTES) {
             ShellExecuteW(nullptr, L"open", sunbirdExe.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
@@ -13442,42 +13450,71 @@ void ShowContextMenu(HWND hwnd, POINT screenPoint) {
             LoadSettings();
             break;
         case 9: {
-            // Launch the Windhawk UI, resolved relative to our own module rather
-            // than by launching our own executable.
-            //
-            // Running the current process directly only worked because under
-            // Windhawk 1.x that *is* windhawk.exe. Windhawk 2.0 runs tool mods in
-            // a separate windhawk-mod.exe, so re-launching the current process
-            // would have spawned another mod host instead of opening settings.
-            // Taking the directory and appending windhawk.exe is correct on both,
-            // since the two executables live side by side.
-            wchar_t windhawkPath[MAX_PATH] = {};
-            const DWORD pathLen =
-                GetModuleFileNameW(nullptr, windhawkPath, ARRAYSIZE(windhawkPath));
-            if (pathLen == 0 || pathLen >= ARRAYSIZE(windhawkPath)) {
-                Wh_Log(L"Could not resolve the Windhawk directory (GetModuleFileNameW: %lu).",
-                       pathLen);
-                break;
+            // Resolve windhawk.exe by walking ancestors of our loaded mod DLL (supports
+            // Portable Windhawk such as C:\Games\Windhawk\AppData\Engine\Mods\64\mod.dll),
+            // then falling back to the host exe directory or %ProgramFiles%\Windhawk.
+            std::wstring resolvedWindhawk;
+            auto tryDir = [&](std::wstring dir) -> bool {
+                for (int up = 0; up < 6 && !dir.empty(); ++up) {
+                    const std::wstring cand = dir + L"\\windhawk.exe";
+                    if (GetFileAttributesW(cand.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                        resolvedWindhawk = cand;
+                        return true;
+                    }
+                    const size_t slash = dir.find_last_of(L"\\/");
+                    if (slash == std::wstring::npos || slash <= 2) break;
+                    dir.resize(slash);
+                }
+                return false;
+            };
+            HMODULE selfMod = nullptr;
+            if (GetModuleHandleExW(
+                    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                        GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                    reinterpret_cast<LPCWSTR>(&ShowContextMenu), &selfMod) &&
+                selfMod) {
+                wchar_t dllPath[MAX_PATH] = {};
+                const DWORD n = GetModuleFileNameW(selfMod, dllPath, ARRAYSIZE(dllPath));
+                if (n > 0 && n < ARRAYSIZE(dllPath)) {
+                    std::wstring d(dllPath, n);
+                    const size_t s = d.find_last_of(L"\\/");
+                    if (s != std::wstring::npos) {
+                        tryDir(d.substr(0, s));
+                    }
+                }
+            }
+            if (resolvedWindhawk.empty()) {
+                wchar_t hostPath[MAX_PATH] = {};
+                const DWORD n = GetModuleFileNameW(nullptr, hostPath, ARRAYSIZE(hostPath));
+                if (n > 0 && n < ARRAYSIZE(hostPath)) {
+                    std::wstring d(hostPath, n);
+                    const size_t s = d.find_last_of(L"\\/");
+                    if (s != std::wstring::npos) {
+                        tryDir(d.substr(0, s));
+                    }
+                }
+            }
+            if (resolvedWindhawk.empty()) {
+                wchar_t progFiles[MAX_PATH] = {};
+                if (GetEnvironmentVariableW(L"ProgramFiles", progFiles, ARRAYSIZE(progFiles)) > 0) {
+                    const std::wstring pf = std::wstring(progFiles) + L"\\Windhawk\\windhawk.exe";
+                    if (GetFileAttributesW(pf.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                        resolvedWindhawk = pf;
+                    }
+                }
             }
 
-            wchar_t* lastSlash = wcsrchr(windhawkPath, L'\\');
-            if (!lastSlash) {
-                Wh_Log(L"Unexpected module path with no directory separator.");
-                break;
-            }
-            *(lastSlash + 1) = L'\0';  // keep the trailing slash
-
-            if (wcscat_s(windhawkPath, ARRAYSIZE(windhawkPath), L"windhawk.exe") != 0) {
-                Wh_Log(L"Windhawk directory path is too long to append the executable name.");
+            if (resolvedWindhawk.empty()) {
+                Wh_Log(L"Could not locate windhawk.exe to open settings.");
                 break;
             }
 
             HINSTANCE result = ShellExecuteW(nullptr, L"open",
-                                             windhawkPath,
+                                             resolvedWindhawk.c_str(),
                                              nullptr,
                                              nullptr, SW_SHOWNORMAL);
             if (reinterpret_cast<INT_PTR>(result) <= 32) {
-                Wh_Log(L"Failed to open Windhawk settings (%s).", windhawkPath);
+                Wh_Log(L"Failed to open Windhawk settings (%s).", resolvedWindhawk.c_str());
             }
             break;
         }
