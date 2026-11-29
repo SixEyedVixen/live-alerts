@@ -145,7 +145,13 @@ A deeply customizable, native Direct2D desktop overlay and HUD for Windows, buil
     $description: Highlight Discord/Phoenix toast alerts in Blurple (#5865F2) and focus Discord when clicked.
   - WebhookUrl: ""
     $name: Tier 1 - Webhook URL (enables 1-click Send to Discord)
-    $description: Paste a private channel webhook URL to show 1-click "Send to Discord" buttons on Clipboard alerts, Quick Lookup results, File Tray, and the Discord card. Leave blank to hide quick-send buttons.
+    $description: Paste a private channel webhook URL to show 1-click "Send to Discord" buttons on Clipboard alerts, Quick Lookup results, File Tray, Achievements tab, and the Discord card. Leave blank to hide quick-send buttons.
+  - AutoWebhookMilestones: false
+    $name: Tier 1 - Auto-post rare/platinum achievements to Webhook
+    $description: Automatically post unlocked platinum or rare achievements to your configured Discord Webhook URL.
+  - AutoWebhookRarityThreshold: 10
+    $name: Tier 1 - Auto-post rarity threshold (%)
+    $description: Unlocks with rarity at or below this percentage (or platinum tier) will auto-post when enabled (0-100).
   - RichPresenceClientId: ""
     $name: Tier 2 - Rich Presence Application Client ID (optional)
     $description: Enter a Discord Developer Portal Client ID to enable SET_ACTIVITY Rich Presence over local pipe (\\.\pipe\discord-ipc-0..9). Leave blank to disable Rich Presence.
@@ -155,6 +161,9 @@ A deeply customizable, native Direct2D desktop overlay and HUD for Windows, buil
   - RichPresenceTimer: true
     $name: Tier 2 - Broadcast Focus Timer
     $description: Share active Focus/Break timer via Rich Presence when Client ID is set.
+  - RichPresenceAchievements: true
+    $name: Tier 2 - Broadcast active game & achievements
+    $description: Share active game title and session achievement unlocks via Rich Presence when Client ID is set.
   - Tier3BridgeEnabled: false
     $name: Tier 3 - Enable Sunbird bridge (localhost WebSocket/HTTP)
     $description: Listen on 127.0.0.1 for live voice channel, speaking rings, incoming calls, and unread DM updates from the Sunbird plugin (0% CPU when idle).
@@ -199,18 +208,33 @@ A deeply customizable, native Direct2D desktop overlay and HUD for Windows, buil
   - GameOverlayShowDisk: true
     $name: Game overlay - show disk
     $description: Include disk usage in the game overlay strip.
+  - GameOverlayShowGameBadge: true
+    $name: Game overlay - show game cover badge
+    $description: Show a compact rounded game art badge at the start of the game overlay strip when cover art is provided.
   - HardwareMonitorModule: true
     $name: Hardware Monitor tab in scroll loop
     $description: Add live CPU, GPU, RAM, FPS, Disk, and Network stats card to the scroll loop.
   - NotificationRespectDnD: true
     $name: Suppress alerts during Windows Do Not Disturb
-    $description: Suppresses Live Alerts notification popups when Windows Do Not Disturb is active.
+    $description: Suppresses Live Alerts notification popups (and achievement chimes) when Windows Do Not Disturb is active.
   - AchievementAlertsEnabled: true
     $name: Achievement alerts (Exoplanetes / Bridge)
     $description: Show native achievement unlock and progress popups received from Exoplanetes or the localhost bridge.
   - AchievementAlertDurationMs: 5500
     $name: Achievement alert duration (ms)
     $description: How long each achievement alert remains visible (1500 to 15000 ms).
+  - AchievementDashboardTab: true
+    $name: Achievements history tab in scroll loop
+    $description: Show a dedicated Achievements dashboard tab with recent session unlocks and 1-click Discord sharing.
+  - AchievementSoundEnabled: true
+    $name: Achievement unlock chime sound
+    $description: Play a subtle built-in chime (or custom .wav) when an achievement unlocks.
+  - AchievementSoundPath: ""
+    $name: Custom achievement sound (.wav, optional)
+    $description: Optional local path to a .wav file played on achievement unlock. Leave blank to use the built-in chime.
+  - AchievementCoverBackdrop: true
+    $name: Achievement cover art backdrop & accent tint
+    $description: Render a softly blurred backdrop and dynamic accent tint when coverPath is supplied with an achievement.
   - DoNotDisturbIndicator: true
     $name: Do Not Disturb status alert
     $description: Shows an alert card when Windows Do Not Disturb is toggled.
@@ -810,6 +834,27 @@ namespace FileTrayLayout {
     }
 }
 
+// Layout for the Achievements History dashboard tab. Shared by
+// DrawAchievementsDashboard and OverlayWndProc hit-testing.
+namespace AchievementsLayout {
+    constexpr float kPadX = 26.0f;
+    constexpr float kListTop = 46.0f;
+    constexpr float kListBottomInset = 18.0f;
+    constexpr float kRowHeight = 36.0f;
+    constexpr float kRowGap = 6.0f;
+
+    constexpr float kShareBtnSize = 20.0f;
+    constexpr float kShareBtnMargin = 7.0f;
+    constexpr float kClearBtnSize = 24.0f;
+    constexpr float kClearBtnTop = 16.0f;
+
+    constexpr int VisibleRowCapacity(float contentHeight) {
+        const float span = contentHeight - kListBottomInset - kListTop + kRowGap;
+        const int capacity = static_cast<int>(span / (kRowHeight + kRowGap));
+        return capacity < 1 ? 1 : capacity;
+    }
+}
+
 // Layout for the collapsed idle strip (the clock, and optionally a weather
 // reading beside it).
 //
@@ -904,9 +949,13 @@ namespace GameOverlayLayout {
 
     constexpr float kMinWidth = 140.0f;
 
-    constexpr float Width(bool compact, bool showFps, int metricCount) {
+    constexpr float Width(bool compact, bool showFps, int metricCount, bool showGameBadge = false) {
         const Metrics m = For(compact);
         float w = m.padX * 2.0f;
+        if (showGameBadge) {
+            const float badgeSz = m.height - m.padY * 2.0f;
+            w += badgeSz + m.gap;
+        }
         if (showFps) {
             w += m.fpsW + m.fpsGap;
         }
@@ -1269,6 +1318,10 @@ struct Settings {
     bool notificationRespectDnD = true;
     bool achievementAlertsEnabled = true;
     int achievementAlertDurationMs = 5500;
+    bool achievementDashboardTab = true;
+    bool achievementSoundEnabled = true;
+    std::wstring achievementSoundPath;
+    bool achievementCoverBackdrop = true;
 
     // ── Premium material / redesign ──────────────────────────────────────────
     bool materialDepth = true;      // downward depth shading + accent bloom
@@ -1305,6 +1358,7 @@ struct Settings {
     bool gameOverlayShowGpu = true;
     bool gameOverlayShowRam = true;
     bool gameOverlayShowDisk = true;
+    bool gameOverlayShowGameBadge = true;
     bool gameOverlayCompact = false;
     bool realGameFps = true;
     bool gameFpsFallbackToRender = false;
@@ -1327,10 +1381,13 @@ struct Settings {
     bool discordNotificationHighlight = true;
     std::wstring discordWebhookUrl;
     bool discordWebhookQuickSend = true;
+    bool discordAutoWebhookMilestones = false;
+    int discordAutoWebhookRarityThreshold = 10;
     bool discordRichPresenceEnabled = false;
     std::wstring discordRichPresenceClientId;
     bool discordRichPresenceMedia = true;
     bool discordRichPresenceTimer = true;
+    bool discordRichPresenceAchievements = true;
     bool discordTier3BridgeEnabled = false;
     int discordTier3BridgePort = 6469;
     bool discordTier3VoiceChannelCard = true;
@@ -1431,6 +1488,14 @@ struct NotificationSnapshot {
     double expiresAt = 0.0;
 };
 
+enum class AchievementTier {
+    Default,
+    Bronze,
+    Silver,
+    Gold,
+    Platinum,
+};
+
 struct AchievementSnapshot {
     bool active = false;
     std::wstring source;
@@ -1440,14 +1505,44 @@ struct AchievementSnapshot {
     std::wstring title;
     std::wstring description;
     std::wstring iconPath;
+    std::wstring coverPath;
     PixelsRef icon;
+    AchievementTier tier = AchievementTier::Default;
+    double rarityPercent = -1.0;
     bool unlocked = true;
     double progress = 1.0;
     double maxProgress = 1.0;
     int64_t unlockTime = 0;
     double startedAt = 0.0;
     double expiresAt = 0.0;
+    double shimmerUntil = 0.0;
     double durationSec = 5.5;
+    int queuedCount = 0;
+};
+
+struct AchievementHistoryEntry {
+    std::wstring appId;
+    std::wstring game;
+    std::wstring achievementId;
+    std::wstring title;
+    std::wstring description;
+    std::wstring iconPath;
+    AchievementTier tier = AchievementTier::Default;
+    double rarityPercent = -1.0;
+    int64_t unlockTime = 0;
+};
+
+struct GameArtSessionState {
+    std::wstring appId;
+    std::wstring game;
+    std::wstring coverPath;
+    std::wstring lastAchievementTitle;
+    PixelsRef blurredBackdrop;   // 128x72 pre-blurred cover (~36 KB), cleared in Deep Sleep
+    PixelsRef badgeIcon;         // 128x128 crisp cover (~64 KB), cleared in Deep Sleep
+    bool hasAccent = false;
+    D2D1_COLOR_F sampledAccent = D2D1::ColorF(0x4cc9f0);
+    int sessionUnlockCount = 0;
+    double lastActivityAt = 0.0;
 };
 
 struct VolumeSnapshot {
@@ -1746,6 +1841,8 @@ struct SharedState {
     std::array<float, kSpectrumBands> bands{};  // smoothed 0..1 magnitude per band (low -> high)
     bool muted = false;
     std::vector<FileTrayItem> fileTrayItems;
+    std::vector<AchievementHistoryEntry> achievementHistory;  // newest first, max 20 (~10 KB)
+    GameArtSessionState gameArt;
     DiscordSnapshot discord;
 };
 
@@ -1804,6 +1901,7 @@ std::mutex g_stateMutex;
 SharedState g_state;
 std::deque<AchievementSnapshot> g_achievementQueue;
 constexpr size_t kMaxAchievementQueue = 16;
+constexpr size_t kMaxAchievementHistory = 20;
 std::atomic<uint64_t> g_artGenerationCounter = 0;
 
 HWND g_hwnd = nullptr;
@@ -1859,6 +1957,9 @@ std::atomic<int> g_hoveredSourceSlot{-1};
 std::atomic<int> g_pressedSourceSlot{-1};
 std::atomic<int> g_hoveredFileTrayRow = -1;  // row index under the cursor on the File Tray card
 std::atomic<int> g_hoveredFileTrayAction = -1;  // -2 = bin button, >=0 = cut button of that row
+std::atomic<int> g_hoveredAchievementRow = -1;  // visible row index on Achievements tab
+std::atomic<int> g_hoveredAchievementAction = -1;  // -2 = clear button, >=0 = Discord share button of that row
+std::atomic<int> g_achievementScrollOffset = 0;    // top item index in g_state.achievementHistory
 std::atomic<bool> g_trayDragOver{false};      // a file drag from outside is hovering the island
 std::atomic<bool> g_trayInternalDrag{false};  // a drag that started from the tray itself is running
 std::atomic<int> g_tabEdgeBump{0};            // +1 / -1: wheel or swipe pushed past the last / first tab
@@ -2063,6 +2164,7 @@ int ActiveTabCount(const Settings& settings) {
     if (settings.hardwareMonitorModule) ++count;
     if (settings.fileTrayModule) ++count;
     if (settings.discordEnabled && settings.discordDashboardTab) ++count;
+    if (settings.achievementAlertsEnabled && settings.achievementDashboardTab) ++count;
     if (settings.lyrics && g_lyricsTabAvailable.load(std::memory_order_relaxed)) ++count;
     return count;
 }
@@ -2073,7 +2175,7 @@ int NormalizedTabIndex(const Settings& settings) {
     return ((raw % total) + total) % total;
 }
 
-// Tab order is always: primary, calendar, weather?, hardware?, file tray?
+// Tab order is always: primary, calendar, weather?, hardware?, file tray?, discord?, achievements?
 // The expensive GPU / network counters are only sampled while the hardware card
 // is actually on screen, so that check needs the card's real index rather than
 // assuming it is the last tab -- which stopped being true once the File Tray
@@ -2107,6 +2209,16 @@ int DiscordTabIndex(const Settings& settings) {
     }
     return 2 + (settings.weather ? 1 : 0) + (settings.hardwareMonitorModule ? 1 : 0) +
            (settings.fileTrayModule ? 1 : 0) + MediaTabIndex(settings);
+}
+
+int AchievementsTabIndex(const Settings& settings) {
+    if (!settings.achievementAlertsEnabled || !settings.achievementDashboardTab) {
+        return -1;
+    }
+    return 2 + (settings.weather ? 1 : 0) + (settings.hardwareMonitorModule ? 1 : 0) +
+           (settings.fileTrayModule ? 1 : 0) +
+           ((settings.discordEnabled && settings.discordDashboardTab) ? 1 : 0) +
+           MediaTabIndex(settings);
 }
 
 // Moves the dashboard one tab (+1 = next, -1 = previous). Clamped at both ends:
@@ -2511,6 +2623,54 @@ bool FileTrayRemoveHitTest(const MediaContentPoint& pt, int row) {
     const float centerY = FileTrayLayout::kListTop +
                           static_cast<float>(row) * (FileTrayLayout::kRowHeight + FileTrayLayout::kRowGap) +
                           FileTrayLayout::kRowHeight * 0.5f;
+    return std::fabs(pt.x - centerX) <= half && std::fabs(pt.y - centerY) <= half;
+}
+
+int AchievementsRowAtContentPoint(const MediaContentPoint& pt, int visibleCount) {
+    if (!pt.valid || visibleCount <= 0 || pt.height <= MediaLayout::kExpandedMinHeight) {
+        return -1;
+    }
+    if (pt.x < AchievementsLayout::kPadX || pt.x > pt.width - AchievementsLayout::kPadX ||
+        pt.y < AchievementsLayout::kListTop) {
+        return -1;
+    }
+    const float stride = AchievementsLayout::kRowHeight + AchievementsLayout::kRowGap;
+    const int index = static_cast<int>((pt.y - AchievementsLayout::kListTop) / stride);
+    const float rowTop = AchievementsLayout::kListTop + index * stride;
+    if (pt.y > rowTop + AchievementsLayout::kRowHeight) {
+        return -1;
+    }
+    const int capacity = AchievementsLayout::VisibleRowCapacity(pt.height);
+    if (index < 0 || index >= capacity || index >= visibleCount) {
+        return -1;
+    }
+    return index;
+}
+
+bool AchievementsClearHitTest(const MediaContentPoint& pt) {
+    if (!pt.valid || pt.height <= MediaLayout::kExpandedMinHeight) {
+        return false;
+    }
+    constexpr float kSlop = 3.0f;
+    const float right = pt.width - AchievementsLayout::kPadX;
+    const float left = right - AchievementsLayout::kClearBtnSize;
+    const float top = AchievementsLayout::kClearBtnTop;
+    const float bottom = top + AchievementsLayout::kClearBtnSize;
+    return pt.x >= left - kSlop && pt.x <= right + kSlop &&
+           pt.y >= top - kSlop && pt.y <= bottom + kSlop;
+}
+
+bool AchievementsShareHitTest(const MediaContentPoint& pt, int row) {
+    if (!pt.valid || row < 0 || pt.height <= MediaLayout::kExpandedMinHeight) {
+        return false;
+    }
+    constexpr float kSlop = 3.0f;
+    const float half = AchievementsLayout::kShareBtnSize * 0.5f + kSlop;
+    const float centerX = pt.width - AchievementsLayout::kPadX - AchievementsLayout::kShareBtnMargin -
+                          AchievementsLayout::kShareBtnSize * 0.5f;
+    const float centerY = AchievementsLayout::kListTop +
+                          static_cast<float>(row) * (AchievementsLayout::kRowHeight + AchievementsLayout::kRowGap) +
+                          AchievementsLayout::kRowHeight * 0.5f;
     return std::fabs(pt.x - centerX) <= half && std::fabs(pt.y - centerY) <= half;
 }
 
@@ -3344,6 +3504,10 @@ void LoadSettings() {
         const int durMs = Wh_GetIntSetting(L"Modules.AchievementAlertDurationMs");
         next.achievementAlertDurationMs = (durMs > 0) ? ClampInt(durMs, 1500, 15000) : 5500;
     }
+    next.achievementDashboardTab = Wh_GetIntSetting(L"Modules.AchievementDashboardTab") != 0;
+    next.achievementSoundEnabled = Wh_GetIntSetting(L"Modules.AchievementSoundEnabled") != 0;
+    next.achievementSoundPath = GetStringSettingCopy(L"Modules.AchievementSoundPath");
+    next.achievementCoverBackdrop = Wh_GetIntSetting(L"Modules.AchievementCoverBackdrop") != 0;
 
     // ── Premium material / redesign ──────────────────────────────────────────
     {
@@ -3430,6 +3594,7 @@ void LoadSettings() {
     next.gameOverlayShowGpu = Wh_GetIntSetting(L"Modules.GameOverlayShowGpu") != 0;
     next.gameOverlayShowRam = Wh_GetIntSetting(L"Modules.GameOverlayShowRam") != 0;
     next.gameOverlayShowDisk = Wh_GetIntSetting(L"Modules.GameOverlayShowDisk") != 0;
+    next.gameOverlayShowGameBadge = Wh_GetIntSetting(L"Modules.GameOverlayShowGameBadge") != 0;
     next.gameOverlayCompact = Wh_GetIntSetting(L"Modules.GameOverlayCompact") != 0;
     next.realGameFps = Wh_GetIntSetting(L"Modules.RealGameFps") != 0;
     next.gameFpsFallbackToRender = false;
@@ -3466,12 +3631,17 @@ void LoadSettings() {
     next.discordNotificationHighlight = Wh_GetIntSetting(L"Discord.NotificationHighlight") != 0;
     next.discordWebhookUrl = GetStringSettingCopy(L"Discord.WebhookUrl");
     next.discordWebhookQuickSend = !next.discordWebhookUrl.empty();
+    next.discordAutoWebhookMilestones = Wh_GetIntSetting(L"Discord.AutoWebhookMilestones") != 0;
+    next.discordAutoWebhookRarityThreshold =
+        ClampInt(Wh_GetIntSetting(L"Discord.AutoWebhookRarityThreshold"), 0, 100);
     next.discordRichPresenceClientId = GetStringSettingCopy(L"Discord.RichPresenceClientId");
     next.discordRichPresenceMedia = Wh_GetIntSetting(L"Discord.RichPresenceMedia") != 0;
     next.discordRichPresenceTimer = Wh_GetIntSetting(L"Discord.RichPresenceTimer") != 0;
+    next.discordRichPresenceAchievements = Wh_GetIntSetting(L"Discord.RichPresenceAchievements") != 0;
     next.discordRichPresenceEnabled =
         !next.discordRichPresenceClientId.empty() &&
-        (next.discordRichPresenceMedia || next.discordRichPresenceTimer);
+        (next.discordRichPresenceMedia || next.discordRichPresenceTimer ||
+         next.discordRichPresenceAchievements);
     next.discordTier3BridgeEnabled = Wh_GetIntSetting(L"Discord.Tier3BridgeEnabled") != 0;
     next.discordTier3BridgePort = ClampInt(Wh_GetIntSetting(L"Discord.Tier3BridgePort"), 1024, 65535);
     if (next.discordTier3BridgePort < 1024) next.discordTier3BridgePort = 6469;
@@ -4631,7 +4801,8 @@ RECT GetIslandDockRect() {
     return r;
 }
 
-bool DecodeImageBytesToPixels(const std::vector<uint8_t>& bytes, BitmapPixels* outPixels) {
+bool DecodeImageBytesToPixels(const std::vector<uint8_t>& bytes, BitmapPixels* outPixels,
+                              bool computeAccent = true, UINT maxDim = 0) {
     if (!outPixels || bytes.empty()) {
         return false;
     }
@@ -4672,13 +4843,33 @@ bool DecodeImageBytesToPixels(const std::vector<uint8_t>& bytes, BitmapPixels* o
         return false;
     }
 
+    UINT srcW = 0;
+    UINT srcH = 0;
+    frame->GetSize(&srcW, &srcH);
+    const UINT maxSrc = maxDim > 0 ? 4096u : 2048u;
+    if (!srcW || !srcH || srcW > maxSrc || srcH > maxSrc) {
+        return false;
+    }
+
+    IWICBitmapSource* source = frame.Get();
+    ComPtr<IWICBitmapScaler> scaler;
+    if (maxDim > 0 && (srcW > maxDim || srcH > maxDim)) {
+        const double scale = static_cast<double>(maxDim) / static_cast<double>(std::max(srcW, srcH));
+        const UINT dstW = std::max<UINT>(1u, static_cast<UINT>(std::lround(srcW * scale)));
+        const UINT dstH = std::max<UINT>(1u, static_cast<UINT>(std::lround(srcH * scale)));
+        if (SUCCEEDED(factory->CreateBitmapScaler(&scaler)) && scaler &&
+            SUCCEEDED(scaler->Initialize(frame.Get(), dstW, dstH, WICBitmapInterpolationModeFant))) {
+            source = scaler.Get();
+        }
+    }
+
     ComPtr<IWICFormatConverter> converter;
     hr = factory->CreateFormatConverter(&converter);
     if (FAILED(hr)) {
         return false;
     }
 
-    hr = converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA,
+    hr = converter->Initialize(source, GUID_WICPixelFormat32bppPBGRA,
                                WICBitmapDitherTypeNone, nullptr, 0.0,
                                WICBitmapPaletteTypeCustom);
     if (FAILED(hr)) {
@@ -4704,130 +4895,134 @@ bool DecodeImageBytesToPixels(const std::vector<uint8_t>& bytes, BitmapPixels* o
         return false;
     }
 
-    struct Bucket {
-        uint32_t count = 0;
-        uint32_t r = 0;
-        uint32_t g = 0;
-        uint32_t b = 0;
-        uint32_t satSum = 0;  // accumulated saturation for vibrancy-weighted winner
-    };
+    if (computeAccent) {
+        struct Bucket {
+            uint32_t count = 0;
+            uint32_t r = 0;
+            uint32_t g = 0;
+            uint32_t b = 0;
+            uint32_t satSum = 0;  // accumulated saturation for vibrancy-weighted winner
+        };
 
-    std::array<Bucket, 16 * 16 * 16> buckets{};
-    for (size_t i = 0; i + 3 < pixels.bgra.size(); i += 4) {
-        const uint8_t alpha = pixels.bgra[i + 3];
-        const uint8_t blue  = pixels.bgra[i + 0];
-        const uint8_t green = pixels.bgra[i + 1];
-        const uint8_t red   = pixels.bgra[i + 2];
-        if (alpha < 32) {
-            continue;
-        }
-
-        const int maxc = std::max({red, green, blue});
-        const int minc = std::min({red, green, blue});
-        const int luminance = (54 * red + 183 * green + 19 * blue) / 256;
-        const int saturation = maxc - minc;
-        // Reject near-black, near-white, and near-gray pixels.
-        // Raise luminance floor slightly (36 instead of 28) so very dark-but-colorful
-        // pixels don't swamp vibrancy scoring on dark-mood album art.
-        if (luminance < 36 || luminance > 220 || saturation < 28) {
-            continue;
-        }
-
-        const size_t bucketIndex = ((red >> 4) << 8) | ((green >> 4) << 4) | (blue >> 4);
-        Bucket& bucket = buckets[bucketIndex];
-        const uint32_t weight = 1 + static_cast<uint32_t>(saturation / 32);  // stronger vibrancy weight
-        bucket.count  += weight;
-        bucket.r      += red   * weight;
-        bucket.g      += green * weight;
-        bucket.b      += blue  * weight;
-        bucket.satSum += static_cast<uint32_t>(saturation) * weight;
-    }
-
-    // --- Vibrancy-weighted winner selection ---
-    // Raw frequency alone lets large muted regions (e.g. a beige background)
-    // beat a smaller vivid color that's visually "the" accent.
-    // Strategy: collect the top 3 by count, then pick whichever has the
-    // highest average saturation — cheap, no extra image pass required.
-    struct Candidate { const Bucket* b = nullptr; size_t idx = 0; };
-    Candidate top[3];
-    for (size_t i = 0; i < buckets.size(); ++i) {
-        const Bucket& bk = buckets[i];
-        if (bk.count == 0) continue;
-        for (int s = 0; s < 3; ++s) {
-            if (!top[s].b || bk.count > top[s].b->count) {
-                for (int t = 2; t > s; --t) top[t] = top[t - 1];
-                top[s] = {&bk, i};
-                break;
+        std::array<Bucket, 16 * 16 * 16> buckets{};
+        const size_t pixelCount = static_cast<size_t>(width) * height;
+        const size_t strideBytes = ((pixelCount / 16384) | 1u) * 4;
+        for (size_t i = 0; i + 3 < pixels.bgra.size(); i += strideBytes) {
+            const uint8_t alpha = pixels.bgra[i + 3];
+            const uint8_t blue  = pixels.bgra[i + 0];
+            const uint8_t green = pixels.bgra[i + 1];
+            const uint8_t red   = pixels.bgra[i + 2];
+            if (alpha < 32) {
+                continue;
             }
+
+            const int maxc = std::max({red, green, blue});
+            const int minc = std::min({red, green, blue});
+            const int luminance = (54 * red + 183 * green + 19 * blue) / 256;
+            const int saturation = maxc - minc;
+            // Reject near-black, near-white, and near-gray pixels.
+            // Raise luminance floor slightly (36 instead of 28) so very dark-but-colorful
+            // pixels don't swamp vibrancy scoring on dark-mood album art.
+            if (luminance < 36 || luminance > 220 || saturation < 28) {
+                continue;
+            }
+
+            const size_t bucketIndex = ((red >> 4) << 8) | ((green >> 4) << 4) | (blue >> 4);
+            Bucket& bucket = buckets[bucketIndex];
+            const uint32_t weight = 1 + static_cast<uint32_t>(saturation / 32);  // stronger vibrancy weight
+            bucket.count  += weight;
+            bucket.r      += red   * weight;
+            bucket.g      += green * weight;
+            bucket.b      += blue  * weight;
+            bucket.satSum += static_cast<uint32_t>(saturation) * weight;
         }
-    }
 
-    // Among those top-3, pick the one with the highest avg saturation.
-    const Bucket* best = nullptr;
-    size_t bestIdx = 0;
-    float bestVibrancy = -1.0f;
-    for (int s = 0; s < 3; ++s) {
-        if (!top[s].b) break;
-        const float vibrancy = static_cast<float>(top[s].b->satSum) /
-                               static_cast<float>(top[s].b->count);
-        if (vibrancy > bestVibrancy) {
-            bestVibrancy = vibrancy;
-            best = top[s].b;
-            bestIdx = top[s].idx;
-        }
-    }
-
-    if (best && best->count > 0) {
-        // --- Neighbor-bucket merging ---
-        // A color straddling a bucket boundary splits its votes across up to 8
-        // adjacent cells. Pool the winning bucket with all 26 face/edge/corner
-        // neighbors before averaging so the final RGB is stable and representative.
-        uint64_t poolCount = 0;
-        double poolR = 0, poolG = 0, poolB = 0;
-
-        const int bi = static_cast<int>((bestIdx >> 8) & 0xF);  // red index
-        const int gi = static_cast<int>((bestIdx >> 4) & 0xF);  // green index
-        const int bli = static_cast<int>( bestIdx       & 0xF); // blue index
-
-        for (int dr = -1; dr <= 1; ++dr) {
-            for (int dg = -1; dg <= 1; ++dg) {
-                for (int db = -1; db <= 1; ++db) {
-                    const int ni = bi + dr, nj = gi + dg, nk = bli + db;
-                    if (ni < 0 || ni > 15 || nj < 0 || nj > 15 || nk < 0 || nk > 15) continue;
-                    const size_t nIdx = (static_cast<size_t>(ni) << 8) |
-                                        (static_cast<size_t>(nj) << 4) |
-                                         static_cast<size_t>(nk);
-                    const Bucket& nb = buckets[nIdx];
-                    if (nb.count == 0) continue;
-                    poolCount += nb.count;
-                    poolR += nb.r;
-                    poolG += nb.g;
-                    poolB += nb.b;
+        // --- Vibrancy-weighted winner selection ---
+        // Raw frequency alone lets large muted regions (e.g. a beige background)
+        // beat a smaller vivid color that's visually "the" accent.
+        // Strategy: collect the top 3 by count, then pick whichever has the
+        // highest average saturation — cheap, no extra image pass required.
+        struct Candidate { const Bucket* b = nullptr; size_t idx = 0; };
+        Candidate top[3];
+        for (size_t i = 0; i < buckets.size(); ++i) {
+            const Bucket& bk = buckets[i];
+            if (bk.count == 0) continue;
+            for (int s = 0; s < 3; ++s) {
+                if (!top[s].b || bk.count > top[s].b->count) {
+                    for (int t = 2; t > s; --t) top[t] = top[t - 1];
+                    top[s] = {&bk, i};
+                    break;
                 }
             }
         }
 
-        if (poolCount > 0) {
-            const float invC = 1.0f / static_cast<float>(poolCount);
-            const float rawR = static_cast<float>(poolR * invC) / 255.0f;
-            const float rawG = static_cast<float>(poolG * invC) / 255.0f;
-            const float rawB = static_cast<float>(poolB * invC) / 255.0f;
+        // Among those top-3, pick the one with the highest avg saturation.
+        const Bucket* best = nullptr;
+        size_t bestIdx = 0;
+        float bestVibrancy = -1.0f;
+        for (int s = 0; s < 3; ++s) {
+            if (!top[s].b) break;
+            const float vibrancy = static_cast<float>(top[s].b->satSum) /
+                                   static_cast<float>(top[s].b->count);
+            if (vibrancy > bestVibrancy) {
+                bestVibrancy = vibrancy;
+                best = top[s].b;
+                bestIdx = top[s].idx;
+            }
+        }
 
-            D2D1_COLOR_F bgColor = g_settings.pillBgColor;
-            if (bgColor.a <= 0.0f) {
-                bgColor = D2D1::ColorF(0.031f, 0.031f, 0.039f, 1.0f); // Obsidian default #08080A
+        if (best && best->count > 0) {
+            // --- Neighbor-bucket merging ---
+            // A color straddling a bucket boundary splits its votes across up to 8
+            // adjacent cells. Pool the winning bucket with all 26 face/edge/corner
+            // neighbors before averaging so the final RGB is stable and representative.
+            uint64_t poolCount = 0;
+            double poolR = 0, poolG = 0, poolB = 0;
+
+            const int bi = static_cast<int>((bestIdx >> 8) & 0xF);  // red index
+            const int gi = static_cast<int>((bestIdx >> 4) & 0xF);  // green index
+            const int bli = static_cast<int>( bestIdx       & 0xF); // blue index
+
+            for (int dr = -1; dr <= 1; ++dr) {
+                for (int dg = -1; dg <= 1; ++dg) {
+                    for (int db = -1; db <= 1; ++db) {
+                        const int ni = bi + dr, nj = gi + dg, nk = bli + db;
+                        if (ni < 0 || ni > 15 || nj < 0 || nj > 15 || nk < 0 || nk > 15) continue;
+                        const size_t nIdx = (static_cast<size_t>(ni) << 8) |
+                                            (static_cast<size_t>(nj) << 4) |
+                                             static_cast<size_t>(nk);
+                        const Bucket& nb = buckets[nIdx];
+                        if (nb.count == 0) continue;
+                        poolCount += nb.count;
+                        poolR += nb.r;
+                        poolG += nb.g;
+                        poolB += nb.b;
+                    }
+                }
             }
 
-            pixels.sampledAccent = EnsureContrastAgainstBackground(
-                D2D1::ColorF(rawR, rawG, rawB, 1.0f),
-                bgColor);
+            if (poolCount > 0) {
+                const float invC = 1.0f / static_cast<float>(poolCount);
+                const float rawR = static_cast<float>(poolR * invC) / 255.0f;
+                const float rawG = static_cast<float>(poolG * invC) / 255.0f;
+                const float rawB = static_cast<float>(poolB * invC) / 255.0f;
+
+                D2D1_COLOR_F bgColor = g_settings.pillBgColor;
+                if (bgColor.a <= 0.0f) {
+                    bgColor = D2D1::ColorF(0.031f, 0.031f, 0.039f, 1.0f); // Obsidian default #08080A
+                }
+
+                pixels.sampledAccent = EnsureContrastAgainstBackground(
+                    D2D1::ColorF(rawR, rawG, rawB, 1.0f),
+                    bgColor);
+            }
+            // If poolCount is somehow 0 (all neighbors empty and center also cleared),
+            // the existing sampledAccent default (#4cc9f0) is kept unchanged — explicit
+            // fallback for fully-grayscale/near-black-and-white album art.
         }
-        // If poolCount is somehow 0 (all neighbors empty and center also cleared),
-        // the existing sampledAccent default (#4cc9f0) is kept unchanged — explicit
-        // fallback for fully-grayscale/near-black-and-white album art.
+        // else: no qualifying colorful pixel found (B&W / fully-filtered image)
+        // — leave sampledAccent at the BitmapPixels default (#4cc9f0).
     }
-    // else: no qualifying colorful pixel found (B&W / fully-filtered image)
-    // — leave sampledAccent at the BitmapPixels default (#4cc9f0).
 
     pixels.generation = ++g_artGenerationCounter;
     *outPixels = std::move(pixels);
@@ -4917,7 +5112,7 @@ PixelsRef IconToPixelsRef(HICON icon, UINT size) {
     return IconToPixels(icon, size, &px) ? PixelsRef(std::move(px)) : PixelsRef();
 }
 
-PixelsRef LoadImageFileToPixelsRef(const std::wstring& rawPath) {
+PixelsRef LoadImageFileToPixelsRef(const std::wstring& rawPath, UINT maxDim = 256) {
     if (rawPath.empty()) {
         return PixelsRef();
     }
@@ -4966,7 +5161,135 @@ PixelsRef LoadImageFileToPixelsRef(const std::wstring& rawPath) {
     }
 
     BitmapPixels decoded;
-    return DecodeImageBytesToPixels(bytes, &decoded) ? PixelsRef(std::move(decoded)) : PixelsRef();
+    return DecodeImageBytesToPixels(bytes, &decoded, false, maxDim) ? PixelsRef(std::move(decoded)) : PixelsRef();
+}
+
+// Fast 2-pass separable box blur (horizontal + vertical) on 32bpp PBGRA pixels.
+// Run once on load for a tiny 128px cover thumbnail (~0.25 ms CPU, 0% render cost).
+void BoxBlurPixelsInPlace(BitmapPixels* px, int radius) {
+    if (!px || px->bgra.empty() || px->width == 0 || px->height == 0 || radius <= 0) {
+        return;
+    }
+    const int w = static_cast<int>(px->width);
+    const int h = static_cast<int>(px->height);
+    const int r = std::min(radius, std::max(1, std::min(w, h) / 2));
+    std::vector<uint8_t> scratch(px->bgra.size());
+
+    auto blurPass = [&](const std::vector<uint8_t>& src, std::vector<uint8_t>& dst, bool horizontal) {
+        const int outerMax = horizontal ? h : w;
+        const int innerMax = horizontal ? w : h;
+        const int window = r * 2 + 1;
+        for (int o = 0; o < outerMax; ++o) {
+            int sumB = 0, sumG = 0, sumR = 0, sumA = 0;
+            auto pixelOffset = [&](int i) -> size_t {
+                const int ci = std::max(0, std::min(innerMax - 1, i));
+                const int x = horizontal ? ci : o;
+                const int y = horizontal ? o : ci;
+                return (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4;
+            };
+            for (int k = -r; k <= r; ++k) {
+                const size_t off = pixelOffset(k);
+                sumB += src[off + 0];
+                sumG += src[off + 1];
+                sumR += src[off + 2];
+                sumA += src[off + 3];
+            }
+            for (int i = 0; i < innerMax; ++i) {
+                const size_t dstOff = pixelOffset(i);
+                dst[dstOff + 0] = static_cast<uint8_t>(sumB / window);
+                dst[dstOff + 1] = static_cast<uint8_t>(sumG / window);
+                dst[dstOff + 2] = static_cast<uint8_t>(sumR / window);
+                dst[dstOff + 3] = static_cast<uint8_t>(sumA / window);
+
+                const size_t outOff = pixelOffset(i - r);
+                const size_t inOff = pixelOffset(i + r + 1);
+                sumB += static_cast<int>(src[inOff + 0]) - static_cast<int>(src[outOff + 0]);
+                sumG += static_cast<int>(src[inOff + 1]) - static_cast<int>(src[outOff + 1]);
+                sumR += static_cast<int>(src[inOff + 2]) - static_cast<int>(src[outOff + 2]);
+                sumA += static_cast<int>(src[inOff + 3]) - static_cast<int>(src[outOff + 3]);
+            }
+        }
+    };
+
+    for (int iter = 0; iter < 2; ++iter) {
+        blurPass(px->bgra, scratch, true);
+        blurPass(scratch, px->bgra, false);
+    }
+    px->generation = ++g_artGenerationCounter;
+}
+
+struct LoadedGameCover {
+    PixelsRef blurredBackdrop;
+    PixelsRef badgeIcon;
+    bool hasAccent = false;
+    D2D1_COLOR_F sampledAccent = D2D1::ColorF(0x4cc9f0);
+};
+
+LoadedGameCover LoadGameCoverArt(const std::wstring& rawPath) {
+    LoadedGameCover out;
+    if (rawPath.empty()) {
+        return out;
+    }
+
+    std::wstring path = rawPath;
+    if (path.size() >= 8 && _wcsnicmp(path.c_str(), L"file:///", 8) == 0) {
+        path = path.substr(8);
+    }
+    std::replace(path.begin(), path.end(), L'/', L'\\');
+
+    WIN32_FILE_ATTRIBUTE_DATA attr = {};
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &attr) ||
+        (attr.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        return out;
+    }
+
+    constexpr uint64_t kMaxCoverBytes = 6ULL * 1024ULL * 1024ULL;
+    const uint64_t fileSize =
+        (static_cast<uint64_t>(attr.nFileSizeHigh) << 32) | attr.nFileSizeLow;
+    if (fileSize == 0 || fileSize > kMaxCoverBytes) {
+        return out;
+    }
+
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return out;
+    }
+
+    std::vector<uint8_t> bytes(static_cast<size_t>(fileSize));
+    size_t totalRead = 0;
+    while (totalRead < bytes.size()) {
+        DWORD chunk = 0;
+        if (!ReadFile(file, bytes.data() + totalRead,
+                      static_cast<DWORD>(bytes.size() - totalRead), &chunk, nullptr) ||
+            chunk == 0) {
+            break;
+        }
+        totalRead += chunk;
+    }
+    CloseHandle(file);
+
+    if (totalRead != bytes.size()) {
+        return out;
+    }
+
+    // Single WIC decode at maxDim = 128 (~36–64 KB) gives both the crisp Game
+    // Overlay badge and the sampled accent; duplicate & box-blur for the card backdrop.
+    BitmapPixels crisp;
+    if (!DecodeImageBytesToPixels(bytes, &crisp, true, 128)) {
+        return out;
+    }
+
+    out.hasAccent = true;
+    out.sampledAccent = crisp.sampledAccent;
+
+    BitmapPixels blurred = crisp;
+    BoxBlurPixelsInPlace(&blurred, 4);
+
+    out.badgeIcon = PixelsRef(std::move(crisp));
+    out.blurredBackdrop = PixelsRef(std::move(blurred));
+    return out;
 }
 
 bool ProcessImageNameForPid(DWORD pid, std::wstring* imageName) {
@@ -5996,7 +6319,7 @@ DWORD WINAPI MediaThreadProc(void*) {
                         std::vector<uint8_t> bytes = ReadWinRtStreamBytes(thumbnail);
                         if (!bytes.empty()) {
                             BitmapPixels decoded;
-                            if (DecodeImageBytesToPixels(bytes, &decoded)) {
+                            if (DecodeImageBytesToPixels(bytes, &decoded, true, 512)) {
                                 next.art = PixelsRef(std::move(decoded));
                                 next.artGeneration = next.art->generation;
                                 next.artChangedAt = NowSeconds();
@@ -6315,7 +6638,7 @@ DWORD WINAPI NotificationThreadProc(void*) {
                                 std::vector<uint8_t> logoBytes = ReadWinRtStreamBytes(logo);
                                 if (!logoBytes.empty()) {
                                     BitmapPixels decoded;
-                                    if (DecodeImageBytesToPixels(logoBytes, &decoded)) {
+                                    if (DecodeImageBytesToPixels(logoBytes, &decoded, false, 128)) {
                                         snapshot.icon = PixelsRef(std::move(decoded));
                                     }
                                 }
@@ -10413,6 +10736,213 @@ void CaptureClipboard(HWND hwnd) {
     }
 }
 
+namespace DiscordModule {
+void SendWebhookMessageAsync(std::wstring text);
+}
+
+AchievementTier ResolveAchievementTier(const std::wstring& tierStr, double rarityPercent) {
+    if (!tierStr.empty()) {
+        if (EqualsNoCase(tierStr, L"platinum") || EqualsNoCase(tierStr, L"plat")) {
+            return AchievementTier::Platinum;
+        }
+        if (EqualsNoCase(tierStr, L"gold")) {
+            return AchievementTier::Gold;
+        }
+        if (EqualsNoCase(tierStr, L"silver")) {
+            return AchievementTier::Silver;
+        }
+        if (EqualsNoCase(tierStr, L"bronze")) {
+            return AchievementTier::Bronze;
+        }
+    }
+    if (rarityPercent >= 0.0) {
+        if (rarityPercent <= 2.0) return AchievementTier::Platinum;
+        if (rarityPercent <= 10.0) return AchievementTier::Gold;
+        if (rarityPercent <= 30.0) return AchievementTier::Silver;
+        return AchievementTier::Bronze;
+    }
+    return AchievementTier::Default;
+}
+
+D2D1_COLOR_F AchievementTierColor(AchievementTier tier) {
+    switch (tier) {
+        case AchievementTier::Platinum:
+            return D2D1::ColorF(0.64f, 0.87f, 1.0f, 1.0f);   // luminous ice platinum (#A3DEFF)
+        case AchievementTier::Gold:
+            return D2D1::ColorF(1.0f, 0.81f, 0.30f, 1.0f);   // warm trophy gold (#FFCF4D)
+        case AchievementTier::Silver:
+            return D2D1::ColorF(0.81f, 0.85f, 0.91f, 1.0f);  // cool sterling silver (#CFD9E8)
+        case AchievementTier::Bronze:
+            return D2D1::ColorF(0.85f, 0.56f, 0.35f, 1.0f);  // burnished bronze (#D98F59)
+        case AchievementTier::Default:
+        default:
+            return D2D1::ColorF(1.0f, 0.84f, 0.38f, 1.0f);   // classic Live Alerts gold
+    }
+}
+
+const wchar_t* AchievementTierLabel(AchievementTier tier) {
+    switch (tier) {
+        case AchievementTier::Platinum: return L"Platinum";
+        case AchievementTier::Gold:     return L"Gold";
+        case AchievementTier::Silver:   return L"Silver";
+        case AchievementTier::Bronze:   return L"Bronze";
+        case AchievementTier::Default:
+        default:                        return L"";
+    }
+}
+
+std::wstring FormatAchievementDiscordMessage(const std::wstring& game,
+                                             const std::wstring& title,
+                                             const std::wstring& description,
+                                             AchievementTier tier,
+                                             double rarityPercent) {
+    std::wstring msg = L"\U0001F3C6 **Achievement Unlocked";
+    const wchar_t* tierLbl = AchievementTierLabel(tier);
+    if (tierLbl && tierLbl[0] != L'\0') {
+        msg += L" (";
+        msg += tierLbl;
+        if (rarityPercent >= 0.0) {
+            wchar_t rbuf[32] = {};
+            swprintf_s(rbuf, L" \x00B7 %.1f%%", rarityPercent);
+            msg += rbuf;
+        }
+        msg += L")";
+    } else if (rarityPercent >= 0.0) {
+        wchar_t rbuf[32] = {};
+        swprintf_s(rbuf, L" (%.1f%%)", rarityPercent);
+        msg += rbuf;
+    }
+    msg += L"**\n";
+    if (!game.empty()) {
+        msg += L"**" + game + L"** \x2014 ";
+    }
+    msg += title;
+    if (!description.empty()) {
+        msg += L"\n> " + description;
+    }
+    return msg;
+}
+
+std::wstring FormatRelativeUnlockTime(int64_t unlockTimeUnix) {
+    if (unlockTimeUnix <= 0) {
+        return L"just now";
+    }
+    const int64_t nowUnix = std::chrono::duration_cast<std::chrono::seconds>(
+                                std::chrono::system_clock::now().time_since_epoch())
+                                .count();
+    const int64_t diff = std::max<int64_t>(0, nowUnix - unlockTimeUnix);
+    wchar_t buf[32] = {};
+    if (diff < 45) {
+        return L"just now";
+    }
+    if (diff < 3600) {
+        swprintf_s(buf, L"%lldm ago", static_cast<long long>(diff / 60));
+        return buf;
+    }
+    if (diff < 86400) {
+        swprintf_s(buf, L"%lldh ago", static_cast<long long>(diff / 3600));
+        return buf;
+    }
+    swprintf_s(buf, L"%lldd ago", static_cast<long long>(diff / 86400));
+    return buf;
+}
+
+// ── Synthesized subtle achievement unlock chime + custom WAV playback ────────
+// Lazily allocates a ~18 KB 16-bit 22050 Hz mono PCM WAV in memory on the first
+// unlock, and frees it completely (stopping any async PlaySoundW first) on Deep
+// Sleep or mod unload so idle memory remains ~0 KB.
+std::mutex g_achChimeMutex;
+std::vector<uint8_t> g_achChimeWav;
+
+void ReleaseAchievementChimeBuffer() {
+    std::lock_guard lock(g_achChimeMutex);
+    // Stop any in-flight SND_MEMORY playback before freeing the buffer.
+    PlaySoundW(nullptr, nullptr, 0);
+    std::vector<uint8_t>().swap(g_achChimeWav);
+}
+
+void BuildSynthesizedChimeLocked(std::vector<uint8_t>* outWav) {
+    constexpr uint32_t sampleRate = 22050;
+    constexpr uint32_t numSamples = sampleRate * 42 / 100;  // 0.42s gentle two-note chime
+    constexpr uint16_t numChannels = 1;
+    constexpr uint16_t bitsPerSample = 16;
+    constexpr uint32_t dataBytes = numSamples * numChannels * (bitsPerSample / 8);
+    constexpr uint32_t riffSize = 36 + dataBytes;
+
+    outWav->resize(44 + dataBytes);
+    uint8_t* p = outWav->data();
+    auto put4 = [&](size_t off, const char s[4]) { memcpy(p + off, s, 4); };
+    auto putU32 = [&](size_t off, uint32_t v) { memcpy(p + off, &v, 4); };
+    auto putU16 = [&](size_t off, uint16_t v) { memcpy(p + off, &v, 2); };
+
+    put4(0, "RIFF");
+    putU32(4, riffSize);
+    put4(8, "WAVE");
+    put4(12, "fmt ");
+    putU32(16, 16);
+    putU16(20, 1);  // PCM
+    putU16(22, numChannels);
+    putU32(24, sampleRate);
+    putU32(28, sampleRate * numChannels * (bitsPerSample / 8));
+    putU16(32, numChannels * (bitsPerSample / 8));
+    putU16(34, bitsPerSample);
+    put4(36, "data");
+    putU32(40, dataBytes);
+
+    int16_t* samples = reinterpret_cast<int16_t*>(p + 44);
+    constexpr double kTwoPi = 6.28318530717958647692;
+    for (uint32_t i = 0; i < numSamples; ++i) {
+        const double t = static_cast<double>(i) / static_cast<double>(sampleRate);
+        // Note 1: A5 (880 Hz) starting at t = 0
+        double s1 = 0.0;
+        {
+            const double env = std::min(1.0, t / 0.008) * std::exp(-t * 9.0);
+            s1 = (std::sin(kTwoPi * 880.0 * t) + 0.25 * std::sin(kTwoPi * 1760.0 * t)) * env;
+        }
+        // Note 2: E6 (1318.5 Hz) softly entering at t = 0.085s
+        double s2 = 0.0;
+        if (t >= 0.085) {
+            const double t2 = t - 0.085;
+            const double env = std::min(1.0, t2 / 0.010) * std::exp(-t2 * 7.5);
+            s2 = (std::sin(kTwoPi * 1318.51 * t2) + 0.20 * std::sin(kTwoPi * 2637.02 * t2)) * env;
+        }
+        const double mixed = (s1 * 0.48 + s2 * 0.52) * 0.26;
+        const int val = ClampInt(static_cast<int>(mixed * 32767.0), -32767, 32767);
+        samples[i] = static_cast<int16_t>(val);
+    }
+}
+
+void PlayAchievementUnlockSound(const Settings& settings) {
+    if (!settings.achievementSoundEnabled) {
+        return;
+    }
+    if (settings.notificationRespectDnD && g_isDnDActive.load(std::memory_order_relaxed)) {
+        return;
+    }
+
+    if (!settings.achievementSoundPath.empty()) {
+        std::wstring wavPath = settings.achievementSoundPath;
+        if (wavPath.size() >= 8 && _wcsnicmp(wavPath.c_str(), L"file:///", 8) == 0) {
+            wavPath = wavPath.substr(8);
+        }
+        std::replace(wavPath.begin(), wavPath.end(), L'/', L'\\');
+        const DWORD attr = GetFileAttributesW(wavPath.c_str());
+        if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+            PlaySoundW(wavPath.c_str(), nullptr, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+            return;
+        }
+    }
+
+    std::lock_guard lock(g_achChimeMutex);
+    if (g_achChimeWav.empty()) {
+        BuildSynthesizedChimeLocked(&g_achChimeWav);
+    }
+    if (!g_achChimeWav.empty()) {
+        PlaySoundW(reinterpret_cast<LPCWSTR>(g_achChimeWav.data()), nullptr,
+                   SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+    }
+}
+
 bool HandleExternalAchievementPayload(const std::string& json) {
     if (json.empty()) {
         return false;
@@ -10422,13 +10952,176 @@ bool HandleExternalAchievementPayload(const std::string& json) {
     if (!settings.achievementAlertsEnabled) {
         return false;
     }
+    if (g_manuallyHidden.load(std::memory_order_relaxed) ||
+        (g_deepSleeping.load(std::memory_order_acquire) && !settings.wakeOnEventsWhenHidden)) {
+        return false;
+    }
 
+    // Single-pass top-level JSON object parser: avoids repeated full-string scans
+    // and temporary needle allocations, and safely skips nested objects/arrays.
     std::string typeRaw;
-    if (ExtractJsonStringField(json, "type", &typeRaw)) {
+    bool hasType = false;
+    std::wstring tierRaw;
+    AchievementSnapshot item;
+    bool hasUnlocked = false;
+    bool hasProgress = false;
+    bool hasMaxProgress = false;
+
+    {
+        const size_t n = json.size();
+        size_t pos = 0;
+        auto skipWs = [&]() {
+            while (pos < n && (json[pos] == ' ' || json[pos] == '\t' ||
+                               json[pos] == '\r' || json[pos] == '\n')) {
+                ++pos;
+            }
+        };
+        auto readRawString = [&](std::string* out) -> bool {
+            if (pos >= n || json[pos] != '"') return false;
+            ++pos;
+            const size_t start = pos;
+            bool escaped = false;
+            while (pos < n) {
+                const char c = json[pos];
+                if (escaped) {
+                    escaped = false;
+                } else if (c == '\\') {
+                    escaped = true;
+                } else if (c == '"') {
+                    if (out) out->assign(json.data() + start, pos - start);
+                    ++pos;
+                    return true;
+                }
+                ++pos;
+            }
+            return false;
+        };
+        auto skipValue = [&]() {
+            skipWs();
+            if (pos >= n) return;
+            const char c = json[pos];
+            if (c == '"') {
+                readRawString(nullptr);
+            } else if (c == '{' || c == '[') {
+                int depth = 0;
+                bool inStr = false;
+                bool esc = false;
+                while (pos < n) {
+                    const char ch = json[pos++];
+                    if (inStr) {
+                        if (esc) esc = false;
+                        else if (ch == '\\') esc = true;
+                        else if (ch == '"') inStr = false;
+                    } else if (ch == '"') {
+                        inStr = true;
+                    } else if (ch == '{' || ch == '[') {
+                        ++depth;
+                    } else if (ch == '}' || ch == ']') {
+                        if (--depth <= 0) break;
+                    }
+                }
+            } else {
+                while (pos < n && json[pos] != ',' && json[pos] != '}' &&
+                       json[pos] != ']' && json[pos] != ' ' && json[pos] != '\t' &&
+                       json[pos] != '\r' && json[pos] != '\n') {
+                    ++pos;
+                }
+            }
+        };
+
+        skipWs();
+        if (pos >= n || json[pos] != '{') {
+            return false;
+        }
+        ++pos;
+
+        std::string key;
+        std::string valRaw;
+        while (pos < n) {
+            skipWs();
+            if (pos >= n || json[pos] == '}') break;
+            if (json[pos] == ',') {
+                ++pos;
+                continue;
+            }
+            if (!readRawString(&key)) break;
+            skipWs();
+            if (pos >= n || json[pos] != ':') break;
+            ++pos;
+            skipWs();
+            if (pos >= n) break;
+
+            if (json[pos] == '"') {
+                if (!readRawString(&valRaw)) break;
+                if (key == "type") {
+                    typeRaw = valRaw;
+                    hasType = true;
+                } else if (key == "source") {
+                    item.source = JsonStringUnescape(valRaw);
+                } else if (key == "appId") {
+                    item.appId = JsonStringUnescape(valRaw);
+                } else if (key == "game") {
+                    item.game = JsonStringUnescape(valRaw);
+                } else if (key == "achievementId") {
+                    item.achievementId = JsonStringUnescape(valRaw);
+                } else if (key == "title") {
+                    item.title = JsonStringUnescape(valRaw);
+                } else if (key == "description") {
+                    item.description = JsonStringUnescape(valRaw);
+                } else if (key == "iconPath") {
+                    item.iconPath = JsonStringUnescape(valRaw);
+                } else if (key == "coverPath") {
+                    item.coverPath = JsonStringUnescape(valRaw);
+                } else if (key == "tier") {
+                    tierRaw = JsonStringUnescape(valRaw);
+                }
+            } else if (key == "unlocked" && (json.compare(pos, 4, "true") == 0 || json.compare(pos, 5, "false") == 0)) {
+                if (json[pos] == 't') {
+                    item.unlocked = true;
+                    pos += 4;
+                } else {
+                    item.unlocked = false;
+                    pos += 5;
+                }
+                hasUnlocked = true;
+            } else if ((key == "progress" || key == "maxProgress" || key == "unlockTime" || key == "rarity") &&
+                       (json[pos] == '-' || (json[pos] >= '0' && json[pos] <= '9'))) {
+                char* endPtr = nullptr;
+                const double num = strtod(json.c_str() + pos, &endPtr);
+                if (endPtr && endPtr > json.c_str() + pos) {
+                    pos = static_cast<size_t>(endPtr - json.c_str());
+                    if (key == "progress") {
+                        item.progress = std::max(0.0, num);
+                        hasProgress = true;
+                    } else if (key == "maxProgress") {
+                        item.maxProgress = std::max(0.0, num);
+                        hasMaxProgress = true;
+                    } else if (key == "unlockTime" && num > 0.0) {
+                        item.unlockTime = static_cast<int64_t>(num);
+                    } else if (key == "rarity" && num >= 0.0 && num <= 100.0) {
+                        item.rarityPercent = num;
+                    }
+                } else {
+                    skipValue();
+                }
+            } else {
+                skipValue();
+            }
+        }
+    }
+
+    if (hasType) {
         const std::wstring type = JsonStringUnescape(typeRaw);
         if (!EqualsNoCase(type, L"achievement")) {
             return false;
         }
+    }
+
+    if (item.title.empty()) {
+        item.title = item.achievementId;
+    }
+    if (item.title.empty()) {
+        return false;
     }
 
     auto trimCap = [](std::wstring& s, size_t maxLen) {
@@ -10440,75 +11133,197 @@ bool HandleExternalAchievementPayload(const std::string& json) {
         }
     };
 
-    AchievementSnapshot item;
-    std::string raw;
-    if (ExtractJsonStringField(json, "source", &raw)) item.source = JsonStringUnescape(raw);
-    if (ExtractJsonStringField(json, "appId", &raw)) item.appId = JsonStringUnescape(raw);
-    if (ExtractJsonStringField(json, "game", &raw)) item.game = JsonStringUnescape(raw);
-    if (ExtractJsonStringField(json, "achievementId", &raw)) item.achievementId = JsonStringUnescape(raw);
-    if (ExtractJsonStringField(json, "title", &raw)) item.title = JsonStringUnescape(raw);
-    if (ExtractJsonStringField(json, "description", &raw)) item.description = JsonStringUnescape(raw);
-    if (ExtractJsonStringField(json, "iconPath", &raw)) item.iconPath = JsonStringUnescape(raw);
-
-    if (item.title.empty()) {
-        item.title = item.achievementId;
-    }
-    if (item.title.empty()) {
-        return false;
-    }
-
     trimCap(item.game, 120);
     trimCap(item.title, 160);
     trimCap(item.description, 240);
 
-    bool unlocked = true;
-    if (ExtractJsonBoolField(json, "unlocked", &unlocked)) {
-        item.unlocked = unlocked;
+    if (!hasUnlocked) {
+        item.unlocked = true;
     }
-
-    double progress = item.unlocked ? 1.0 : 0.0;
-    if (ExtractJsonNumberField(json, "progress", &progress)) {
-        item.progress = std::max(0.0, progress);
+    if (!hasProgress) {
+        item.progress = item.unlocked ? 1.0 : 0.0;
     }
-
-    double maxProgress = item.unlocked ? 1.0 : 0.0;
-    if (ExtractJsonNumberField(json, "maxProgress", &maxProgress)) {
-        item.maxProgress = std::max(0.0, maxProgress);
+    if (!hasMaxProgress) {
+        item.maxProgress = item.unlocked ? 1.0 : 0.0;
     }
-
-    double unlockTime = 0.0;
-    if (ExtractJsonNumberField(json, "unlockTime", &unlockTime) && unlockTime > 0.0) {
-        item.unlockTime = static_cast<int64_t>(unlockTime);
+    if (item.unlockTime <= 0 && item.unlocked) {
+        item.unlockTime = std::chrono::duration_cast<std::chrono::seconds>(
+                              std::chrono::system_clock::now().time_since_epoch())
+                              .count();
     }
-
-    if (!item.iconPath.empty()) {
-        item.icon = LoadImageFileToPixelsRef(item.iconPath);
-    }
+    item.tier = ResolveAchievementTier(tierRaw, item.rarityPercent);
 
     item.durationSec = static_cast<double>(ClampInt(settings.achievementAlertDurationMs, 1500, 15000)) / 1000.0;
     const double now = NowSeconds();
 
+    // Snapshot metadata before item may be moved into the active/queued slot.
+    const bool isUnlockedEvent = item.unlocked;
+    const std::wstring coverPathCopy = item.coverPath;
+    const std::wstring gameCopy = item.game;
+    const std::wstring appIdCopy = item.appId;
+    const std::wstring achIdCopy = item.achievementId;
+    const std::wstring titleCopy = item.title;
+    const std::wstring descCopy = item.description;
+    const std::wstring iconPathCopy = item.iconPath;
+    const AchievementTier resolvedTier = item.tier;
+    const double rarityCopy = item.rarityPercent;
+    const int64_t unlockTimeCopy = item.unlockTime;
+
+    auto sameEntry = [&](const AchievementSnapshot& other) {
+        return !item.achievementId.empty() &&
+               other.achievementId == item.achievementId &&
+               other.appId == item.appId;
+    };
+
+    // Fast path under lock: reuse existing decoded icon for in-place updates with
+    // an unchanged iconPath, and defer disk/WIC decoding for queued items until
+    // AdvanceAchievementAfterDismissOrExpiry pops them.
+    bool needImmediateIconLoad = false;
+    bool needCoverLoad = false;
+    bool activeSlotTouched = false;
+    bool isFreshUnlock = false;
     {
         std::lock_guard lock(g_stateMutex);
-        auto sameEntry = [&](const AchievementSnapshot& other) {
-            return !item.achievementId.empty() &&
-                   other.achievementId == item.achievementId &&
-                   other.appId == item.appId;
-        };
 
+        // Update session game metadata and Recent Achievements history on unlock.
+        if (!gameCopy.empty()) {
+            const bool gameChanged = (!g_state.gameArt.game.empty() &&
+                                      !EqualsNoCase(g_state.gameArt.game, gameCopy));
+            if (gameChanged && coverPathCopy.empty()) {
+                // Keep previous cover only if same game; clear stale cover when switching games.
+                g_state.gameArt.coverPath.clear();
+                g_state.gameArt.blurredBackdrop = PixelsRef();
+                g_state.gameArt.badgeIcon = PixelsRef();
+                g_state.gameArt.hasAccent = false;
+            }
+            g_state.gameArt.game = gameCopy;
+            if (!appIdCopy.empty()) g_state.gameArt.appId = appIdCopy;
+            g_state.gameArt.lastActivityAt = now;
+        }
+
+        if (!coverPathCopy.empty() &&
+            (coverPathCopy != g_state.gameArt.coverPath || !g_state.gameArt.blurredBackdrop)) {
+            needCoverLoad = true;
+        }
+
+        if (isUnlockedEvent) {
+            auto sameHist = [&](const AchievementHistoryEntry& h) {
+                if (!achIdCopy.empty() && !h.achievementId.empty()) {
+                    return h.achievementId == achIdCopy && h.appId == appIdCopy;
+                }
+                return EqualsNoCase(h.title, titleCopy) && EqualsNoCase(h.game, gameCopy);
+            };
+            auto existingIt = std::find_if(g_state.achievementHistory.begin(),
+                                           g_state.achievementHistory.end(), sameHist);
+            isFreshUnlock = (existingIt == g_state.achievementHistory.end());
+            if (existingIt != g_state.achievementHistory.end()) {
+                g_state.achievementHistory.erase(existingIt);
+            } else {
+                ++g_state.gameArt.sessionUnlockCount;
+            }
+            AchievementHistoryEntry entry;
+            entry.appId = appIdCopy;
+            entry.game = gameCopy;
+            entry.achievementId = achIdCopy;
+            entry.title = titleCopy;
+            entry.description = descCopy;
+            entry.iconPath = iconPathCopy;
+            entry.tier = resolvedTier;
+            entry.rarityPercent = rarityCopy;
+            entry.unlockTime = unlockTimeCopy;
+            g_state.achievementHistory.push_front(std::move(entry));
+            while (g_state.achievementHistory.size() > kMaxAchievementHistory) {
+                g_state.achievementHistory.pop_back();
+            }
+            g_state.gameArt.lastAchievementTitle = titleCopy;
+            g_state.gameArt.lastActivityAt = now;
+        }
+
+        if (g_state.achievement.active && sameEntry(g_state.achievement)) {
+            if (item.iconPath.empty() ||
+                (item.iconPath == g_state.achievement.iconPath && g_state.achievement.icon)) {
+                item.icon = g_state.achievement.icon;
+                item.active = true;
+                item.startedAt = now;
+                item.expiresAt = now + item.durationSec;
+                item.shimmerUntil = item.unlocked ? (now + 0.85) : 0.0;
+                item.queuedCount = static_cast<int>(g_achievementQueue.size());
+                g_state.achievement = std::move(item);
+                activeSlotTouched = true;
+            } else {
+                needImmediateIconLoad = true;
+            }
+        } else if (!g_state.achievement.active) {
+            if (item.iconPath.empty()) {
+                item.active = true;
+                item.startedAt = now;
+                item.expiresAt = now + item.durationSec;
+                item.shimmerUntil = item.unlocked ? (now + 0.85) : 0.0;
+                item.queuedCount = static_cast<int>(g_achievementQueue.size());
+                g_state.achievement = std::move(item);
+                activeSlotTouched = true;
+            } else {
+                needImmediateIconLoad = true;
+            }
+        } else {
+            bool updatedQueued = false;
+            for (AchievementSnapshot& queued : g_achievementQueue) {
+                if (sameEntry(queued)) {
+                    if ((item.iconPath.empty() || item.iconPath == queued.iconPath) && queued.icon) {
+                        item.icon = queued.icon;
+                    }
+                    queued = std::move(item);
+                    updatedQueued = true;
+                    break;
+                }
+            }
+            if (!updatedQueued) {
+                if (g_achievementQueue.size() >= kMaxAchievementQueue) {
+                    g_achievementQueue.pop_front();
+                }
+                g_achievementQueue.push_back(std::move(item));
+            }
+            g_state.achievement.queuedCount = static_cast<int>(g_achievementQueue.size());
+        }
+    }
+
+    if (needCoverLoad) {
+        LoadedGameCover loaded = LoadGameCoverArt(coverPathCopy);
+        if (loaded.blurredBackdrop || loaded.badgeIcon) {
+            std::lock_guard lock(g_stateMutex);
+            g_state.gameArt.coverPath = coverPathCopy;
+            g_state.gameArt.blurredBackdrop = std::move(loaded.blurredBackdrop);
+            g_state.gameArt.badgeIcon = std::move(loaded.badgeIcon);
+            g_state.gameArt.hasAccent = loaded.hasAccent;
+            g_state.gameArt.sampledAccent = loaded.sampledAccent;
+            if (!gameCopy.empty()) g_state.gameArt.game = gameCopy;
+            if (!appIdCopy.empty()) g_state.gameArt.appId = appIdCopy;
+        }
+    }
+
+    if (needImmediateIconLoad) {
+        item.icon = LoadImageFileToPixelsRef(item.iconPath);
+        const double commitNow = NowSeconds();
+        std::lock_guard lock(g_stateMutex);
         if (g_state.achievement.active && sameEntry(g_state.achievement)) {
             if (!item.icon && g_state.achievement.icon) {
                 item.icon = g_state.achievement.icon;
             }
             item.active = true;
-            item.startedAt = now;
-            item.expiresAt = now + item.durationSec;
+            item.startedAt = commitNow;
+            item.expiresAt = commitNow + item.durationSec;
+            item.shimmerUntil = item.unlocked ? (commitNow + 0.85) : 0.0;
+            item.queuedCount = static_cast<int>(g_achievementQueue.size());
             g_state.achievement = std::move(item);
+            activeSlotTouched = true;
         } else if (!g_state.achievement.active) {
             item.active = true;
-            item.startedAt = now;
-            item.expiresAt = now + item.durationSec;
+            item.startedAt = commitNow;
+            item.expiresAt = commitNow + item.durationSec;
+            item.shimmerUntil = item.unlocked ? (commitNow + 0.85) : 0.0;
+            item.queuedCount = static_cast<int>(g_achievementQueue.size());
             g_state.achievement = std::move(item);
+            activeSlotTouched = true;
         } else {
             bool updatedQueued = false;
             for (AchievementSnapshot& queued : g_achievementQueue) {
@@ -10527,24 +11342,58 @@ bool HandleExternalAchievementPayload(const std::string& json) {
                 }
                 g_achievementQueue.push_back(std::move(item));
             }
+            g_state.achievement.queuedCount = static_cast<int>(g_achievementQueue.size());
         }
     }
 
-    g_layoutDirty = true;
-    TriggerNudge();
+    if (isUnlockedEvent && isFreshUnlock) {
+        PlayAchievementUnlockSound(settings);
+
+        if (settings.discordEnabled && settings.discordAutoWebhookMilestones &&
+            !settings.discordWebhookUrl.empty()) {
+            const double threshold =
+                static_cast<double>(ClampInt(settings.discordAutoWebhookRarityThreshold, 1, 100));
+            const bool isMilestone =
+                (resolvedTier == AchievementTier::Platinum) ||
+                (rarityCopy >= 0.0 && rarityCopy <= threshold);
+            if (isMilestone) {
+                DiscordModule::SendWebhookMessageAsync(FormatAchievementDiscordMessage(
+                    gameCopy, titleCopy, descCopy, resolvedTier, rarityCopy));
+            }
+        }
+    }
+
+    if (g_discordWakeEvent && (!gameCopy.empty() || isUnlockedEvent)) {
+        SetEvent(g_discordWakeEvent);
+    }
+
+    if (activeSlotTouched) {
+        g_layoutDirty = true;
+        TriggerNudge();
+    }
     return true;
 }
 
 bool AdvanceAchievementAfterDismissOrExpiry(double now, bool alertsEnabled) {
     std::optional<AchievementSnapshot> nextAch;
+    bool needCoverLoad = false;
+    std::wstring nextCoverPath;
     {
         std::lock_guard lock(g_stateMutex);
         g_state.achievement.active = false;
         g_state.achievement.expiresAt = 0.0;
+        g_state.achievement.shimmerUntil = 0.0;
         g_state.achievement.icon = PixelsRef();
+        g_state.achievement.queuedCount = static_cast<int>(g_achievementQueue.size());
         if (alertsEnabled && !g_achievementQueue.empty()) {
             nextAch = std::move(g_achievementQueue.front());
             g_achievementQueue.pop_front();
+            g_state.achievement.queuedCount = static_cast<int>(g_achievementQueue.size());
+            if (!nextAch->coverPath.empty() &&
+                (nextAch->coverPath != g_state.gameArt.coverPath || !g_state.gameArt.blurredBackdrop)) {
+                needCoverLoad = true;
+                nextCoverPath = nextAch->coverPath;
+            }
         }
     }
     if (!nextAch) {
@@ -10554,16 +11403,30 @@ bool AdvanceAchievementAfterDismissOrExpiry(double now, bool alertsEnabled) {
     if (!nextAch->iconPath.empty() && !nextAch->icon) {
         nextAch->icon = LoadImageFileToPixelsRef(nextAch->iconPath);
     }
+    if (needCoverLoad) {
+        LoadedGameCover loaded = LoadGameCoverArt(nextCoverPath);
+        if (loaded.blurredBackdrop || loaded.badgeIcon) {
+            std::lock_guard lock(g_stateMutex);
+            g_state.gameArt.coverPath = nextCoverPath;
+            g_state.gameArt.blurredBackdrop = std::move(loaded.blurredBackdrop);
+            g_state.gameArt.badgeIcon = std::move(loaded.badgeIcon);
+            g_state.gameArt.hasAccent = loaded.hasAccent;
+            g_state.gameArt.sampledAccent = loaded.sampledAccent;
+        }
+    }
 
     {
         std::lock_guard lock(g_stateMutex);
         nextAch->active = true;
         nextAch->startedAt = now;
         nextAch->expiresAt = now + nextAch->durationSec;
+        nextAch->shimmerUntil = nextAch->unlocked ? (now + 0.85) : 0.0;
+        nextAch->queuedCount = static_cast<int>(g_achievementQueue.size());
         if (!g_state.achievement.active) {
             g_state.achievement = std::move(*nextAch);
         } else {
             g_achievementQueue.push_front(std::move(*nextAch));
+            g_state.achievement.queuedCount = static_cast<int>(g_achievementQueue.size());
         }
     }
     return true;
@@ -11374,6 +12237,10 @@ struct IpcStateView {
     std::wstring mediaTitle;
     std::wstring mediaArtist;
     std::wstring mediaSourceName;
+    std::wstring gameName;
+    std::wstring lastAchievementTitle;
+    int gameSessionUnlocks = 0;
+    double gameLastActivityAt = 0.0;
 };
 
 // ── Tier 2: Discord Local IPC Rich Presence ──────────────────────────────────
@@ -11424,6 +12291,22 @@ class IpcPresenceClient {
                       "{\"details\":\"%s\",\"state\":\"Live Alerts\",\"timestamps\":{\"end\":%lld}}",
                       label.c_str(), static_cast<long long>(unixNow + rem));
             activityJson = buf;
+        } else if (settings.discordRichPresenceAchievements && !state.gameName.empty() &&
+                   state.gameLastActivityAt > 0.0 && (now - state.gameLastActivityAt) < 1800.0) {
+            std::string details = WideToUtf8(state.gameName);
+            std::string sub;
+            if (state.gameSessionUnlocks > 0) {
+                sub = std::to_string(state.gameSessionUnlocks) + " unlocked";
+                if (!state.lastAchievementTitle.empty()) {
+                    sub += " \xC2\xB7 " + WideToUtf8(state.lastAchievementTitle);
+                }
+            } else {
+                sub = "Playing via Live Alerts";
+            }
+            if (details.size() > 110) details.resize(110);
+            if (sub.size() > 110) sub.resize(110);
+            activityJson = "{\"details\":\"" + JsonEscapeUtf8(details) +
+                           "\",\"state\":\"" + JsonEscapeUtf8(sub) + "\"}";
         } else if (settings.discordRichPresenceMedia && state.mediaAvailable &&
                    state.mediaPlaying && !state.mediaTitle.empty()) {
             std::string details = WideToUtf8(state.mediaTitle);
@@ -11949,6 +12832,12 @@ DWORD WINAPI DiscordThreadProc(void*) {
                     ipcView.mediaTitle = g_state.media.title;
                     ipcView.mediaArtist = g_state.media.artist;
                     ipcView.mediaSourceName = g_state.media.sourceName;
+                }
+                if (settings.discordRichPresenceAchievements && !g_state.gameArt.game.empty()) {
+                    ipcView.gameName = g_state.gameArt.game;
+                    ipcView.lastAchievementTitle = g_state.gameArt.lastAchievementTitle;
+                    ipcView.gameSessionUnlocks = g_state.gameArt.sessionUnlockCount;
+                    ipcView.gameLastActivityAt = g_state.gameArt.lastActivityAt;
                 }
             }
         }
@@ -13817,6 +14706,18 @@ void ShowContextMenu(HWND hwnd, POINT screenPoint) {
                     75, L"Jump to Discord Tab");
         AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(discordMenu), L"Discord");
     }
+    if (g_settings.achievementAlertsEnabled && g_settings.achievementDashboardTab &&
+        AchievementsTabIndex(g_settings) >= 0) {
+        size_t achCount = 0;
+        {
+            std::lock_guard lock(g_stateMutex);
+            achCount = g_state.achievementHistory.size();
+        }
+        const std::wstring achLabel = achCount > 0
+            ? (L"Jump to Achievements Tab (" + std::to_wstring(achCount) + L")")
+            : std::wstring(L"Jump to Achievements Tab");
+        AppendMenuW(menu, MF_STRING, 76, achLabel.c_str());
+    }
     AppendMenuW(menu, MF_STRING, 2, L"Pin expanded");
     AppendMenuW(menu, MF_STRING, 3, g_gameOverlayPinned.load() ? L"Hide game overlay" : L"Show game overlay");
     {
@@ -14181,6 +15082,15 @@ void ShowContextMenu(HWND hwnd, POINT screenPoint) {
             }
             break;
         }
+        case 76: {
+            const int tab = AchievementsTabIndex(GetSettingsCopy());
+            if (tab >= 0) {
+                g_idleTab = tab;
+                g_clickExpanded = true;
+                g_layoutDirty = true;
+            }
+            break;
+        }
         case 42:
             PasteIntoFileTray(hwnd);
             break;
@@ -14270,6 +15180,7 @@ struct MarqueeLayoutCache {
     float wrapWidth = 0.0f;
     ComPtr<IDWriteTextLayout> layout;
     DWRITE_TEXT_METRICS metrics{};
+    bool overflows = false;
 };
 
 // Measured geometry of the collapsed idle strip, produced by
@@ -14496,6 +15407,7 @@ class Renderer {
         hoverScale_ = scale;
 
 
+        achTabDrawnThisFrame_ = false;
         if (width >= 2.0f && height >= 2.0f) {
             if (secondary) {
                 const float gap = 12.0f * settings.sizeScale;
@@ -14519,6 +15431,9 @@ class Renderer {
                 DrawPill(state, settings, primary,
                          D2D1::RectF(left, top, left + width, top + height), scale, now);
             }
+        }
+        if (!achTabDrawnThisFrame_ && achTabHasThumbs_) {
+            ClearAchievementTabThumbs();
         }
 
         target_->PopAxisAlignedClip();
@@ -14572,14 +15487,23 @@ class Renderer {
     void EnterSleep() {
         ReleaseCachedResources();
         marqueeTitleCache_.layout.Reset();
+        marqueeTitleCache_.overflows = false;
         marqueeArtistCache_.layout.Reset();
+        marqueeArtistCache_.overflows = false;
         marqueeAlbumCache_.layout.Reset();
+        marqueeAlbumCache_.overflows = false;
         marqueeClipboardCache_.layout.Reset();
+        marqueeClipboardCache_.overflows = false;
         marqueeNotificationCache_.layout.Reset();
+        marqueeNotificationCache_.overflows = false;
         marqueeDiscordCache_.layout.Reset();
+        marqueeDiscordCache_.overflows = false;
         marqueeSourceCache_.layout.Reset();
+        marqueeSourceCache_.overflows = false;
         marqueeAchievementTitleCache_.layout.Reset();
+        marqueeAchievementTitleCache_.overflows = false;
         marqueeAchievementDescCache_.layout.Reset();
+        marqueeAchievementDescCache_.overflows = false;
         karaokeCache_.layout.Reset();
         karaokeCache_.valid = false;
         tabLayer_.Reset();
@@ -14587,6 +15511,9 @@ class Renderer {
         artBitmap_.Reset();
         notificationIconBitmap_.Reset();
         achievementIconBitmap_.Reset();
+        achievementCoverBitmap_.Reset();
+        gameBadgeBitmap_.Reset();
+        ClearAchievementTabThumbs();
         mediaSourceIconBitmap_.Reset();
         clipboardIconBitmap_.Reset();
         clipboardImageBitmap_.Reset();
@@ -14598,6 +15525,8 @@ class Renderer {
         artGeneration_ = 0;
         notificationIconGeneration_ = 0;
         achievementIconGeneration_ = 0;
+        achievementCoverGeneration_ = 0;
+        gameBadgeGeneration_ = 0;
         mediaSourceIconGeneration_ = 0;
         clipboardIconGeneration_ = 0;
         clipboardImageGeneration_ = 0;
@@ -14669,11 +15598,23 @@ class Renderer {
         titleNew_.clear();
         titleAnimActive_ = false;
         roundJoinStyle_.Reset();
+        roundStroke_.Reset();
+        dashStroke_.Reset();
         pillArtStart_ = -1.0;
         pillArtInit_ = false;
         swapArtist_.prevCache.layout.Reset();
         swapAlbum_.prevCache.layout.Reset();
         d2dFactory_.Reset();
+    }
+
+    bool AchievementMarqueeActive() const {
+        return marqueeAchievementTitleCache_.overflows || marqueeAchievementDescCache_.overflows;
+    }
+    bool ClipboardMarqueeActive() const {
+        return marqueeClipboardCache_.overflows;
+    }
+    bool NotificationMarqueeActive() const {
+        return marqueeNotificationCache_.overflows;
     }
 
     // Measures the collapsed idle strip so the render loop can size the island to
@@ -15057,12 +15998,19 @@ class Renderer {
 
         if (fontFamily != lastFontFamily_) {
             marqueeTitleCache_.layout.Reset();
+            marqueeTitleCache_.overflows = false;
             marqueeArtistCache_.layout.Reset();
+            marqueeArtistCache_.overflows = false;
             marqueeAlbumCache_.layout.Reset();
+            marqueeAlbumCache_.overflows = false;
             marqueeClipboardCache_.layout.Reset();
+            marqueeClipboardCache_.overflows = false;
             marqueeNotificationCache_.layout.Reset();
+            marqueeNotificationCache_.overflows = false;
             marqueeAchievementTitleCache_.layout.Reset();
+            marqueeAchievementTitleCache_.overflows = false;
             marqueeAchievementDescCache_.layout.Reset();
+            marqueeAchievementDescCache_.overflows = false;
             weatherDescFormat_.Reset();
             weatherDescFormatSize_ = -1.0f;
         }
@@ -15089,6 +16037,10 @@ class Renderer {
         D2D1_COLOR_F targetAccent = settings.customAccent;
         if (settings.accentMode == AccentMode::System) {
             targetAccent = GetSystemAccentColor();
+        } else if (settings.accentMode == AccentMode::Auto &&
+                   settings.achievementCoverBackdrop && state.gameArt.hasAccent &&
+                   (state.achievement.active || !state.media.art)) {
+            targetAccent = state.gameArt.sampledAccent;
         } else if (settings.accentMode == AccentMode::Auto && state.media.art) {
             // Already contrast-corrected when the art was decoded.
             targetAccent = state.media.art->sampledAccent;
@@ -15358,6 +16310,8 @@ class Renderer {
         trackGrad_ = LinearGradientSlot{};
         bloomGrad_ = RadialGradientSlot{};
         swapGroupLayer_.Reset();
+        progressRingGeom_.Reset();
+        progressRingPercent_ = -1;
         for (ShapeEntry& e : shapeCache_) e = ShapeEntry{};
     }
 
@@ -16169,7 +17123,7 @@ class Renderer {
     void DrawIslandShape(D2D1_RECT_F rect, float radius, bool w11Style, bool notchStyle, ID2D1Brush* brush, float strokeWidth) {
         if (!brush) return;
         if (notchStyle) {
-            auto geom = CreateNotchGeometry(rect, radius);
+            ComPtr<ID2D1Geometry> geom = GetShapeGeometry(rect, radius, true);
             if (geom) {
                 target_->DrawGeometry(geom.Get(), brush, strokeWidth);
                 return;
@@ -17162,13 +18116,8 @@ class Renderer {
                                                       rect.right - padX, listBottom);
             if (ID2D1SolidColorBrush* dash = AcquireBrush(
                     WithAlpha(material_.hairline, material_.hairline.a * 1.6f))) {
-                ComPtr<ID2D1StrokeStyle> dashStyle;
-                D2D1_STROKE_STYLE_PROPERTIES props = D2D1::StrokeStyleProperties();
-                props.dashStyle = D2D1_DASH_STYLE_DASH;
-                props.dashCap = D2D1_CAP_STYLE_ROUND;
-                d2dFactory_->CreateStrokeStyle(props, nullptr, 0, &dashStyle);
                 target_->DrawRoundedRectangle(D2D1::RoundedRect(dropRect, 12.0f * scale, 12.0f * scale),
-                                              dash, 1.4f, dashStyle.Get());
+                                              dash, 1.4f, DashStroke());
             }
 
             if (textFormat_) {
@@ -18334,7 +19283,7 @@ class Renderer {
                                    dashFadeLayer);
             }
 
-            // Expanded Mode. Order must match ActiveTabCount()/FileTrayTabIndex().
+            // Expanded Mode. Order must match ActiveTabCount()/FileTrayTabIndex()/AchievementsTabIndex().
             std::vector<int> activeTabs;
             activeTabs.push_back(3); // Time (shown first when the island expands/on hover)
             activeTabs.push_back(0); // Calendar
@@ -18342,6 +19291,7 @@ class Renderer {
             if (settings.hardwareMonitorModule) activeTabs.push_back(2);
             if (settings.fileTrayModule) activeTabs.push_back(4);
             if (settings.discordEnabled && settings.discordDashboardTab) activeTabs.push_back(6);
+            if (settings.achievementAlertsEnabled && settings.achievementDashboardTab) activeTabs.push_back(7);
 
             int maxTabs = static_cast<int>(activeTabs.size());
             int tabIdx = NormalizedTabIndex(settings);
@@ -18363,6 +19313,7 @@ class Renderer {
                 else if (activeTabId == 2) DrawHardwareMonitorDashboard(state, fullRect, settings, scale);
                 else if (activeTabId == 4) DrawFileTrayDashboard(state, fullRect, settings, scale);
                 else if (activeTabId == 6) DrawDiscordDashboard(state, fullRect, settings, now);
+                else if (activeTabId == 7) DrawAchievementsDashboard(state, fullRect, settings, scale);
             });
 
             DrawTabPagination(fullRect, maxTabs);
@@ -18389,6 +19340,22 @@ class Renderer {
         const float cardTop = rect.top + m.padY;
         const float cardBottom = rect.bottom - m.padY;
         float cursorX = rect.left + m.padX;
+
+        // ── Optional Game Cover Badge ────────────────────────────────────────
+        // Compact square cover art badge from the active game's coverPath.
+        if (g_settings.gameOverlayShowGameBadge && state.gameArt.badgeIcon) {
+            const float badgeSz = cardBottom - cardTop;
+            const D2D1_RECT_F badgeRect = D2D1::RectF(cursorX, cardTop, cursorX + badgeSz, cardBottom);
+            DrawCard(badgeRect, m.radius);
+            DrawCoverFitBitmapPixels(*state.gameArt.badgeIcon, badgeRect, m.radius,
+                                     gameBadgeBitmap_, gameBadgeGeneration_, 0.98f);
+            if (ID2D1SolidColorBrush* ring = AcquireBrush(
+                    WithAlpha(material_.accent, 0.55f * settingsOpacity_))) {
+                target_->DrawRoundedRectangle(D2D1::RoundedRect(badgeRect, m.radius, m.radius),
+                                              ring, 1.0f);
+            }
+            cursorX = badgeRect.right + m.gap;
+        }
 
         // ── FPS, given hero treatment ────────────────────────────────────────
         // Frame rate is the number a player actually watches, so it gets a wider
@@ -18910,7 +19877,7 @@ class Renderer {
         if (expandedAlpha > 0.01f && mask && layer) {
             target_->PushLayer(D2D1::LayerParameters(rect, mask.Get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), expandedAlpha, nullptr, D2D1_LAYER_OPTIONS_NONE), layer);
 
-            // Order must match ActiveTabCount()/FileTrayTabIndex().
+            // Order must match ActiveTabCount()/FileTrayTabIndex()/AchievementsTabIndex().
             std::vector<int> activeTabs;
             // Lyrics goes first when pinned; otherwise it stays last. Must match MediaTabIndex().
             const bool lyricsFirst = settings.lyricsPinnedFirst && settings.lyrics;
@@ -18921,6 +19888,7 @@ class Renderer {
             if (settings.hardwareMonitorModule) activeTabs.push_back(3);
             if (settings.fileTrayModule) activeTabs.push_back(4);
             if (settings.discordEnabled && settings.discordDashboardTab) activeTabs.push_back(6);
+            if (settings.achievementAlertsEnabled && settings.achievementDashboardTab) activeTabs.push_back(7);
             if (settings.lyrics && !lyricsFirst) activeTabs.push_back(5);  // Lyrics (last)
 
             // Same settings object as the list above, so the index can't be
@@ -19166,6 +20134,8 @@ class Renderer {
                 DrawFileTrayDashboard(state, rect, settings, 1.0f);
             } else if (activeTabId == 6) {
                 DrawDiscordDashboard(state, rect, settings, now);
+            } else if (activeTabId == 7) {
+                DrawAchievementsDashboard(state, rect, settings, 1.0f);
             } else if (activeTabId == 5) {
                 // Laid out at the final expanded size and pinned to the top, so growing
                 // the island only reveals the lyrics instead of sliding them around.
@@ -22208,7 +23178,9 @@ class Renderer {
         clipRect.bottom += 10.0f;
         target_->PushAxisAlignedClip(clipRect, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 
-        if (cache.metrics.widthIncludingTrailingWhitespace <= available) {
+        const bool overflows = cache.metrics.widthIncludingTrailingWhitespace > available;
+        cache.overflows = overflows;
+        if (!overflows) {
             target_->DrawTextLayout(D2D1::Point2F(rect.left, rect.top), cache.layout.Get(), brush,
                                     D2D1_DRAW_TEXT_OPTIONS_NONE);
         } else {
@@ -22472,6 +23444,262 @@ class Renderer {
         mutedBrush_->SetOpacity(0.50f);
     }
 
+    void ClearAchievementTabThumbs() {
+        for (AchThumbSlot& slot : achTabThumbs_) {
+            slot.path.clear();
+            slot.bmp.Reset();
+            slot.failed = false;
+        }
+        achTabHasThumbs_ = false;
+    }
+
+    ID2D1Bitmap* AcquireAchievementTabThumb(const std::wstring& path, int slotIdx) {
+        if (!target_ || path.empty() || slotIdx < 0 || slotIdx >= kAchThumbSlots) {
+            return nullptr;
+        }
+        for (const AchThumbSlot& s : achTabThumbs_) {
+            if (s.path == path) {
+                return s.bmp.Get();
+            }
+        }
+        AchThumbSlot& slot = achTabThumbs_[slotIdx];
+        slot.path = path;
+        slot.bmp.Reset();
+        slot.failed = false;
+        achTabHasThumbs_ = true;
+
+        PixelsRef px = LoadImageFileToPixelsRef(path, 64);
+        if (!px || !px->width || !px->height || px->bgra.empty()) {
+            slot.failed = true;
+            return nullptr;
+        }
+        D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+        HRESULT hr = target_->CreateBitmap(D2D1::SizeU(px->width, px->height),
+                                           px->bgra.data(), px->width * 4, props, &slot.bmp);
+        if (FAILED(hr)) {
+            slot.bmp.Reset();
+            slot.failed = true;
+            return nullptr;
+        }
+        return slot.bmp.Get();
+    }
+
+    void DrawMiniTrophyGlyph(D2D1_POINT_2F c, float s, ID2D1Brush* brush) {
+        if (!brush || !target_) return;
+        const float u = s * 0.24f;
+        target_->FillRoundedRectangle(
+            D2D1::RoundedRect(D2D1::RectF(c.x - u * 0.85f, c.y - u * 0.95f,
+                                          c.x + u * 0.85f, c.y + u * 0.25f),
+                              u * 0.35f, u * 0.45f),
+            brush);
+        target_->DrawEllipse(
+            D2D1::Ellipse(D2D1::Point2F(c.x - u * 0.95f, c.y - u * 0.45f), u * 0.32f, u * 0.40f),
+            brush, 1.3f);
+        target_->DrawEllipse(
+            D2D1::Ellipse(D2D1::Point2F(c.x + u * 0.95f, c.y - u * 0.45f), u * 0.32f, u * 0.40f),
+            brush, 1.3f);
+        target_->DrawLine(D2D1::Point2F(c.x, c.y + u * 0.22f),
+                          D2D1::Point2F(c.x, c.y + u * 0.72f), brush, 1.8f);
+        target_->FillRoundedRectangle(
+            D2D1::RoundedRect(D2D1::RectF(c.x - u * 0.65f, c.y + u * 0.70f,
+                                          c.x + u * 0.65f, c.y + u * 0.98f),
+                              1.4f, 1.4f),
+            brush);
+    }
+
+    void DrawAchievementsDashboard(const SharedState& state, D2D1_RECT_F rect,
+                                   const Settings& settings, float scale) {
+        achTabDrawnThisFrame_ = true;
+        const float padX = AchievementsLayout::kPadX * scale;
+
+        // Header: "Achievements" on left, session counter chip & clear bin on right.
+        const D2D1_RECT_F headerRect = D2D1::RectF(rect.left + padX, rect.top + 18.0f * scale,
+                                                   rect.right - padX, rect.top + 38.0f * scale);
+        textBrush_->SetOpacity(0.96f);
+        if (boldTextFormat_) {
+            boldTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            const wchar_t* title = Loc(L"Achievements");
+            target_->DrawTextW(title, static_cast<UINT32>(wcslen(title)), boldTextFormat_.Get(),
+                               headerRect, textBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE);
+            boldTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
+
+        const size_t total = state.achievementHistory.size();
+        const float clearSize = AchievementsLayout::kClearBtnSize * scale;
+        const float clearTop = rect.top + AchievementsLayout::kClearBtnTop * scale;
+        const D2D1_RECT_F clearBox = D2D1::RectF(rect.right - padX - clearSize, clearTop,
+                                                 rect.right - padX, clearTop + clearSize);
+
+        if (smallTextFormat_ && (state.gameArt.sessionUnlockCount > 0 || total > 0)) {
+            wchar_t countBuf[64] = {};
+            const int sessionCount = std::max(state.gameArt.sessionUnlockCount, static_cast<int>(total));
+            swprintf_s(countBuf, L"%d %s", sessionCount, Loc(L"unlocked"));
+            const D2D1_RECT_F countRect = D2D1::RectF(headerRect.left, headerRect.top,
+                                                      clearBox.left - 8.0f * scale, headerRect.bottom);
+            smallTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+            mutedBrush_->SetOpacity(0.78f);
+            target_->DrawTextW(countBuf, static_cast<UINT32>(wcslen(countBuf)),
+                               smallTextFormat_.Get(), countRect, mutedBrush_.Get(),
+                               D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            smallTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+        }
+
+        DrawTrayBinButton(clearBox, total > 0,
+                          g_hoveredAchievementAction.load(std::memory_order_relaxed) == -2);
+
+        const float listTop = rect.top + AchievementsLayout::kListTop * scale;
+        const float listBottom = rect.bottom - AchievementsLayout::kListBottomInset * scale;
+
+        if (state.achievementHistory.empty()) {
+            const D2D1_RECT_F emptyRect = D2D1::RectF(rect.left + padX, listTop,
+                                                      rect.right - padX, listBottom);
+            DrawCard(emptyRect, 12.0f * scale);
+            const float cx = (emptyRect.left + emptyRect.right) * 0.5f;
+            const float cy = (emptyRect.top + emptyRect.bottom) * 0.5f;
+            if (ID2D1SolidColorBrush* trophyB = AcquireBrush(
+                    WithAlpha(AchievementTierColor(AchievementTier::Gold), 0.75f * settingsOpacity_))) {
+                DrawMiniTrophyGlyph(D2D1::Point2F(cx, cy - 14.0f * scale), 26.0f * scale, trophyB);
+            }
+            if (smallTextFormat_) {
+                smallTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                mutedBrush_->SetOpacity(0.78f);
+                const wchar_t* hint = Loc(L"No achievements unlocked this session");
+                target_->DrawTextW(hint, static_cast<UINT32>(wcslen(hint)), smallTextFormat_.Get(),
+                                   D2D1::RectF(emptyRect.left + 12.0f * scale, cy + 6.0f * scale,
+                                               emptyRect.right - 12.0f * scale, emptyRect.bottom - 8.0f * scale),
+                                   mutedBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                smallTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            }
+            mutedBrush_->SetOpacity(0.75f);
+            return;
+        }
+
+        const float rowH = AchievementsLayout::kRowHeight * scale;
+        const float rowGap = AchievementsLayout::kRowGap * scale;
+        const int capacity = AchievementsLayout::VisibleRowCapacity((rect.bottom - rect.top) / scale);
+        const int totalInt = static_cast<int>(total);
+        const int maxOffset = std::max(0, totalInt - capacity);
+        const int offset = ClampInt(g_achievementScrollOffset.load(std::memory_order_relaxed), 0, maxOffset);
+        if (offset != g_achievementScrollOffset.load(std::memory_order_relaxed)) {
+            g_achievementScrollOffset.store(offset, std::memory_order_relaxed);
+        }
+
+        const bool showShare = settings.discordEnabled && settings.discordWebhookQuickSend &&
+                               !settings.discordWebhookUrl.empty();
+
+        const int visibleCount = std::min(capacity, totalInt - offset);
+        for (int row = 0; row < visibleCount; ++row) {
+            const AchievementHistoryEntry& entry =
+                state.achievementHistory[static_cast<size_t>(offset + row)];
+            const float rowTop = listTop + row * (rowH + rowGap);
+            const D2D1_RECT_F rowRect = D2D1::RectF(rect.left + padX, rowTop, rect.right - padX, rowTop + rowH);
+            const bool hovered = (g_hoveredAchievementRow.load(std::memory_order_relaxed) == row);
+            DrawCard(rowRect, 9.0f * scale, hovered);
+
+            const D2D1_COLOR_F tierCol = AchievementTierColor(entry.tier);
+            const float iconSz = 24.0f * scale;
+            const float iconY = rowTop + (rowH - iconSz) * 0.5f;
+            const D2D1_RECT_F iconBox = D2D1::RectF(rowRect.left + 7.0f * scale, iconY,
+                                                    rowRect.left + 7.0f * scale + iconSz, iconY + iconSz);
+            const float ir = 6.0f * scale;
+            if (ID2D1SolidColorBrush* plate = AcquireBrush(WithAlpha(tierCol, 0.16f * settingsOpacity_))) {
+                target_->FillRoundedRectangle(D2D1::RoundedRect(iconBox, ir, ir), plate);
+            }
+            if (ID2D1SolidColorBrush* ring = AcquireBrush(WithAlpha(tierCol, 0.72f * settingsOpacity_))) {
+                target_->DrawRoundedRectangle(D2D1::RoundedRect(iconBox, ir, ir), ring, 1.0f);
+            }
+
+            ID2D1Bitmap* thumbBmp = AcquireAchievementTabThumb(entry.iconPath, row % kAchThumbSlots);
+            if (thumbBmp) {
+                const float pad = 1.5f * scale;
+                const D2D1_RECT_F inner = D2D1::RectF(iconBox.left + pad, iconBox.top + pad,
+                                                      iconBox.right - pad, iconBox.bottom - pad);
+                ComPtr<ID2D1Geometry> mask = GetShapeGeometry(inner, std::max(0.0f, ir - pad), false);
+                ID2D1Layer* layer = AcquireLayer();
+                if (mask && layer) {
+                    target_->PushLayer(D2D1::LayerParameters(inner, mask.Get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE), layer);
+                    target_->DrawBitmap(thumbBmp, inner, 0.98f * settingsOpacity_, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+                    target_->PopLayer();
+                } else {
+                    target_->DrawBitmap(thumbBmp, inner, 0.98f * settingsOpacity_, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+                }
+            } else if (ID2D1SolidColorBrush* tBrush = AcquireBrush(WithAlpha(tierCol, 0.95f * settingsOpacity_))) {
+                DrawMiniTrophyGlyph(D2D1::Point2F((iconBox.left + iconBox.right) * 0.5f,
+                                                  (iconBox.top + iconBox.bottom) * 0.5f),
+                                    iconSz * 0.85f, tBrush);
+            }
+
+            float textRight = rowRect.right - 8.0f * scale;
+            if (showShare) {
+                const float shareSz = AchievementsLayout::kShareBtnSize * scale;
+                const float shareMargin = AchievementsLayout::kShareBtnMargin * scale;
+                const float shareY = rowTop + (rowH - shareSz) * 0.5f;
+                const D2D1_RECT_F shareBox = D2D1::RectF(rowRect.right - shareMargin - shareSz, shareY,
+                                                         rowRect.right - shareMargin, shareY + shareSz);
+                DrawDiscordSendIconButton(shareBox,
+                                          g_hoveredAchievementAction.load(std::memory_order_relaxed) == row);
+                textRight = shareBox.left - 6.0f * scale;
+            }
+
+            const float textLeft = iconBox.right + 8.0f * scale;
+            if (textRight > textLeft + 16.0f * scale) {
+                if (textFormat_) {
+                    textFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                    textBrush_->SetOpacity(0.95f);
+                    target_->DrawTextW(entry.title.c_str(), static_cast<UINT32>(entry.title.size()),
+                                       textFormat_.Get(),
+                                       D2D1::RectF(textLeft, rowTop + 3.0f * scale, textRight, rowTop + 19.0f * scale),
+                                       textBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                }
+                if (smallTextFormat_) {
+                    std::wstring meta;
+                    if (!entry.game.empty()) {
+                        meta = entry.game;
+                    }
+                    const wchar_t* tierLbl = AchievementTierLabel(entry.tier);
+                    if (tierLbl && tierLbl[0] != L'\0') {
+                        if (!meta.empty()) meta += L" \x00B7 ";
+                        meta += tierLbl;
+                    }
+                    if (entry.rarityPercent >= 0.0) {
+                        wchar_t rb[24] = {};
+                        swprintf_s(rb, L" %.1f%%", entry.rarityPercent);
+                        meta += rb;
+                    }
+                    const std::wstring ago = FormatRelativeUnlockTime(entry.unlockTime);
+                    if (!meta.empty()) meta += L" \x00B7 ";
+                    meta += ago;
+
+                    smallTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                    mutedBrush_->SetOpacity(0.72f);
+                    target_->DrawTextW(meta.c_str(), static_cast<UINT32>(meta.size()),
+                                       smallTextFormat_.Get(),
+                                       D2D1::RectF(textLeft, rowTop + 19.0f * scale, textRight, rowTop + 34.0f * scale),
+                                       mutedBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                }
+            }
+        }
+
+        // Subtle scroll indicator on right edge if history exceeds visible rows.
+        if (totalInt > capacity) {
+            const float trackTop = listTop + 2.0f * scale;
+            const float trackBottom = listBottom - 2.0f * scale;
+            const float trackH = std::max(10.0f, trackBottom - trackTop);
+            const float thumbH = std::max(16.0f * scale, trackH * (static_cast<float>(capacity) / static_cast<float>(totalInt)));
+            const float frac = maxOffset > 0 ? static_cast<float>(offset) / static_cast<float>(maxOffset) : 0.0f;
+            const float thumbY = trackTop + (trackH - thumbH) * frac;
+            const float trackX = rect.right - 10.0f * scale;
+            if (ID2D1SolidColorBrush* sb = AcquireBrush(WithAlpha(material_.textSecondary, 0.35f * settingsOpacity_))) {
+                target_->FillRoundedRectangle(
+                    D2D1::RoundedRect(D2D1::RectF(trackX, thumbY, trackX + 2.5f * scale, thumbY + thumbH),
+                                      1.25f * scale, 1.25f * scale),
+                    sb);
+            }
+        }
+        mutedBrush_->SetOpacity(0.75f);
+    }
+
     void DrawAchievement(const SharedState& state, D2D1_RECT_F rect, double now) {
         const float w = rect.right - rect.left;
         const float h = rect.bottom - rect.top;
@@ -22483,6 +23711,42 @@ class Renderer {
                                       0.0f, static_cast<float>(ttl));
         const float countdownProgress = remaining / static_cast<float>(ttl);
 
+        const D2D1_COLOR_F tierColor = AchievementTierColor(state.achievement.tier);
+        const D2D1_COLOR_F accent = unlocked ? tierColor : currentAccent_;
+
+        // ── Optional pre-blurred game cover backdrop + readability scrim ─────
+        const float pillR = ContentIslandRadius(h);
+        if (g_settings.achievementCoverBackdrop && state.gameArt.blurredBackdrop) {
+            ComPtr<ID2D1Geometry> clipGeom = CreateIslandMaskGeometry(rect, pillR, g_settings.notchStyle);
+            ID2D1Layer* bgLayer = AcquireLayer();
+            if (clipGeom && bgLayer) {
+                target_->PushLayer(D2D1::LayerParameters(rect, clipGeom.Get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE), bgLayer);
+                const BitmapPixels& bgPx = *state.gameArt.blurredBackdrop;
+                if (bgPx.width > 0 && bgPx.height > 0) {
+                    const float srcAsp = static_cast<float>(bgPx.width) / static_cast<float>(bgPx.height);
+                    const float dstAsp = w / h;
+                    float drawW = w;
+                    float drawH = h;
+                    if (srcAsp > dstAsp) {
+                        drawW = h * srcAsp;
+                    } else {
+                        drawH = w / srcAsp;
+                    }
+                    const float cxBg = (rect.left + rect.right) * 0.5f;
+                    const float cyBg = (rect.top + rect.bottom) * 0.5f;
+                    DrawBitmapPixels(bgPx,
+                                     D2D1::RectF(cxBg - drawW * 0.5f, cyBg - drawH * 0.5f,
+                                                 cxBg + drawW * 0.5f, cyBg + drawH * 0.5f),
+                                     achievementCoverBitmap_, achievementCoverGeneration_, 0.34f);
+                }
+                if (ID2D1SolidColorBrush* scrim = AcquireBrush(
+                        WithAlpha(pillBgColor_, 0.62f * settingsOpacity_))) {
+                    target_->FillRectangle(rect, scrim);
+                }
+                target_->PopLayer();
+            }
+        }
+
         const float cy = (rect.top + rect.bottom) * 0.5f;
         const float badgeSz = std::min(54.0f, h - 16.0f);
         const D2D1_RECT_F badge = D2D1::RectF(
@@ -22490,72 +23754,93 @@ class Renderer {
             rect.left + 12.0f + badgeSz, cy + badgeSz * 0.5f);
         const float br = badgeSz * 0.30f;
 
-        const D2D1_COLOR_F gold = D2D1::ColorF(0.961f, 0.725f, 0.259f, 1.0f);
-        const D2D1_COLOR_F accent = unlocked ? gold : currentAccent_;
-
         if (ID2D1SolidColorBrush* plate = AcquireBrush(
-                WithAlpha(accent, (unlocked ? 0.18f : 0.14f) * settingsOpacity_))) {
+                WithAlpha(accent, (unlocked ? 0.20f : 0.14f) * settingsOpacity_))) {
             target_->FillRoundedRectangle(D2D1::RoundedRect(badge, br, br), plate);
         }
         if (ID2D1SolidColorBrush* ring = AcquireBrush(
-                WithAlpha(accent, (unlocked ? 0.85f : 0.65f) * settingsOpacity_))) {
-            target_->DrawRoundedRectangle(D2D1::RoundedRect(badge, br, br), ring, 1.25f);
+                WithAlpha(accent, (unlocked ? 0.90f : 0.65f) * settingsOpacity_))) {
+            target_->DrawRoundedRectangle(D2D1::RoundedRect(badge, br, br), ring, 1.35f);
         }
 
         if (state.achievement.icon) {
             DrawRoundedBitmapPixels(*state.achievement.icon, badge, br,
                                     achievementIconBitmap_, achievementIconGeneration_, 1.0f);
         } else if (ID2D1SolidColorBrush* trophy = AcquireBrush(WithAlpha(accent, 0.96f * settingsOpacity_))) {
-            const float bx = (badge.left + badge.right) * 0.5f;
-            const float by = (badge.top + badge.bottom) * 0.5f;
-            const float u = badgeSz * 0.22f;
-            // Trophy cup body
-            target_->FillRoundedRectangle(
-                D2D1::RoundedRect(D2D1::RectF(bx - u * 0.85f, by - u * 0.95f,
-                                              bx + u * 0.85f, by + u * 0.25f),
-                                  u * 0.35f, u * 0.45f),
-                trophy);
-            // Side handles
-            target_->DrawEllipse(
-                D2D1::Ellipse(D2D1::Point2F(bx - u * 0.95f, by - u * 0.45f), u * 0.32f, u * 0.40f),
-                trophy, 1.5f);
-            target_->DrawEllipse(
-                D2D1::Ellipse(D2D1::Point2F(bx + u * 0.95f, by - u * 0.45f), u * 0.32f, u * 0.40f),
-                trophy, 1.5f);
-            // Stem + pedestal
-            target_->DrawLine(D2D1::Point2F(bx, by + u * 0.22f),
-                              D2D1::Point2F(bx, by + u * 0.72f), trophy, 2.0f);
-            target_->FillRoundedRectangle(
-                D2D1::RoundedRect(D2D1::RectF(bx - u * 0.65f, by + u * 0.70f,
-                                              bx + u * 0.65f, by + u * 0.98f),
-                                  1.5f, 1.5f),
-                trophy);
+            DrawMiniTrophyGlyph(D2D1::Point2F((badge.left + badge.right) * 0.5f,
+                                              (badge.top + badge.bottom) * 0.5f),
+                                badgeSz * 0.92f, trophy);
         }
 
         const float tx = badge.right + 12.0f;
         const float textRight = rect.right - 14.0f;
         if (textRight <= tx + 24.0f) return;
 
-        // Top tag: "Achievement Unlocked · <Game>"
-        std::wstring header = Loc(unlocked ? L"Achievement Unlocked" : L"Achievement Progress");
-        if (!state.achievement.game.empty()) {
-            header += L" \x00B7 " + state.achievement.game;
+        // Optional "+N" queue pill badge in top-right when multiple unlocks are waiting.
+        float hdrRight = textRight;
+        if (state.achievement.queuedCount > 0 && smallTextFormat_) {
+            wchar_t qBuf[16] = {};
+            swprintf_s(qBuf, L"+%d", state.achievement.queuedCount);
+            const float qW = (state.achievement.queuedCount >= 10) ? 30.0f : 24.0f;
+            const D2D1_RECT_F qRect = D2D1::RectF(textRight - qW, rect.top + 7.5f,
+                                                  textRight, rect.top + 21.5f);
+            if (ID2D1SolidColorBrush* qBg = AcquireBrush(WithAlpha(accent, 0.22f * settingsOpacity_))) {
+                target_->FillRoundedRectangle(D2D1::RoundedRect(qRect, 7.0f, 7.0f), qBg);
+            }
+            if (ID2D1SolidColorBrush* qBorder = AcquireBrush(WithAlpha(accent, 0.68f * settingsOpacity_))) {
+                target_->DrawRoundedRectangle(D2D1::RoundedRect(qRect, 7.0f, 7.0f), qBorder, 0.9f);
+            }
+            if (ID2D1SolidColorBrush* qText = AcquireBrush(WithAlpha(accent, 0.98f * settingsOpacity_))) {
+                smallTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                smallTextFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                target_->DrawTextW(qBuf, static_cast<UINT32>(wcslen(qBuf)),
+                                   smallTextFormat_.Get(), qRect, qText, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                smallTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                smallTextFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+            }
+            hdrRight = qRect.left - 6.0f;
         }
-        if (smallTextFormat_) {
+
+        // Top tag: "<Tier> · <Rarity>% · <Game>" or "Achievement Unlocked · <Game>"
+        const wchar_t* tierLbl = unlocked ? AchievementTierLabel(state.achievement.tier) : L"";
+        const wchar_t* baseHeader = (tierLbl && tierLbl[0] != L'\0')
+            ? tierLbl
+            : Loc(unlocked ? L"Achievement Unlocked" : L"Achievement Progress");
+        if (smallTextFormat_ && hdrRight > tx + 16.0f) {
             if (ID2D1SolidColorBrush* hdrBrush = AcquireBrush(WithAlpha(accent, 0.95f * settingsOpacity_))) {
-                target_->DrawTextW(header.c_str(), static_cast<UINT32>(header.size()),
-                                   smallTextFormat_.Get(),
-                                   D2D1::RectF(tx, rect.top + 8.0f, textRight, rect.top + 22.0f),
-                                   hdrBrush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                wchar_t hdrBuf[256] = {};
+                int written = 0;
+                if (state.achievement.rarityPercent >= 0.0 && !state.achievement.game.empty()) {
+                    written = swprintf_s(hdrBuf, L"%s \x00B7 %.1f%% \x00B7 %s",
+                                         baseHeader, state.achievement.rarityPercent,
+                                         state.achievement.game.c_str());
+                } else if (state.achievement.rarityPercent >= 0.0) {
+                    written = swprintf_s(hdrBuf, L"%s \x00B7 %.1f%%",
+                                         baseHeader, state.achievement.rarityPercent);
+                } else if (!state.achievement.game.empty()) {
+                    written = swprintf_s(hdrBuf, L"%s \x00B7 %s",
+                                         baseHeader, state.achievement.game.c_str());
+                } else {
+                    written = swprintf_s(hdrBuf, L"%s", baseHeader);
+                }
+                if (written > 0) {
+                    target_->DrawTextW(hdrBuf, static_cast<UINT32>(written),
+                                       smallTextFormat_.Get(),
+                                       D2D1::RectF(tx, rect.top + 8.0f, hdrRight, rect.top + 22.0f),
+                                       hdrBrush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                }
             }
         }
 
         // Bold achievement title
-        const std::wstring title = state.achievement.title.empty()
-            ? std::wstring(Loc(L"Achievement Unlocked"))
-            : state.achievement.title;
+        const std::wstring* titlePtr = &state.achievement.title;
+        std::wstring fallbackTitle;
+        if (titlePtr->empty()) {
+            fallbackTitle = Loc(L"Achievement Unlocked");
+            titlePtr = &fallbackTitle;
+        }
         textBrush_->SetOpacity(0.96f);
-        DrawMarqueeText(title, D2D1::RectF(tx, rect.top + 22.0f, textRight, rect.top + 40.0f),
+        DrawMarqueeText(*titlePtr, D2D1::RectF(tx, rect.top + 22.0f, textRight, rect.top + 40.0f),
                         boldTextFormat_ ? boldTextFormat_.Get() : textFormat_.Get(),
                         textBrush_.Get(), now, 28.0f, marqueeAchievementTitleCache_);
         textBrush_->SetOpacity(0.90f);
@@ -22568,6 +23853,8 @@ class Renderer {
                                 D2D1::RectF(tx, rect.top + 40.0f, textRight, rect.top + 54.0f),
                                 smallTextFormat_.Get(), mutedBrush_.Get(), now, 26.0f,
                                 marqueeAchievementDescCache_);
+            } else {
+                marqueeAchievementDescCache_.overflows = false;
             }
 
             wchar_t progText[48] = {};
@@ -22613,6 +23900,8 @@ class Renderer {
                                 D2D1::RectF(tx, rect.top + 42.0f, textRight, rect.top + 58.0f),
                                 smallTextFormat_.Get(), mutedBrush_.Get(), now, 26.0f,
                                 marqueeAchievementDescCache_);
+            } else {
+                marqueeAchievementDescCache_.overflows = false;
             }
             if (g_settings.statusCountdownProgress) {
                 const float bh = 2.5f;
@@ -22627,6 +23916,33 @@ class Renderer {
                         bTrack.bottom);
                     target_->FillRoundedRectangle(D2D1::RoundedRect(bFill, 1.25f, 1.25f), fgB);
                 }
+            }
+        }
+
+        // ── Subtle 0.85s unlock shimmer sweep across the pill ────────────────
+        if (unlocked && now < state.achievement.shimmerUntil) {
+            const float t = Clamp(1.0f - static_cast<float>((state.achievement.shimmerUntil - now) / 0.85),
+                                  0.0f, 1.0f);
+            const float env = std::sin(t * 3.14159265f);
+            ComPtr<ID2D1Geometry> clipGeom = CreateIslandMaskGeometry(rect, pillR, g_settings.notchStyle);
+            ID2D1Layer* shimmerLayer = AcquireLayer();
+            if (clipGeom && shimmerLayer && env > 0.01f) {
+                target_->PushLayer(D2D1::LayerParameters(rect, clipGeom.Get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE),
+                                   shimmerLayer);
+                const float sweepX = rect.left - 44.0f + (w + 88.0f) * t;
+                const D2D1_COLOR_F sheenCol = MixColor(D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f), accent, 0.35f);
+                if (ID2D1SolidColorBrush* sheenOuter = AcquireBrush(WithAlpha(sheenCol, 0.14f * env * settingsOpacity_))) {
+                    target_->DrawLine(D2D1::Point2F(sweepX - 10.0f, rect.top - 8.0f),
+                                      D2D1::Point2F(sweepX - 28.0f, rect.bottom + 8.0f),
+                                      sheenOuter, 34.0f);
+                }
+                if (ID2D1SolidColorBrush* sheenCore = AcquireBrush(WithAlpha(D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f),
+                                                                             0.24f * env * settingsOpacity_))) {
+                    target_->DrawLine(D2D1::Point2F(sweepX - 10.0f, rect.top - 8.0f),
+                                      D2D1::Point2F(sweepX - 28.0f, rect.bottom + 8.0f),
+                                      sheenCore, 12.0f);
+                }
+                target_->PopLayer();
             }
         }
         mutedBrush_->SetOpacity(0.50f);
@@ -23334,6 +24650,16 @@ class Renderer {
         return roundStroke_.Get();
     }
 
+    ID2D1StrokeStyle* DashStroke() {
+        if (!dashStroke_ && d2dFactory_) {
+            D2D1_STROKE_STYLE_PROPERTIES props = D2D1::StrokeStyleProperties();
+            props.dashStyle = D2D1_DASH_STYLE_DASH;
+            props.dashCap = D2D1_CAP_STYLE_ROUND;
+            d2dFactory_->CreateStrokeStyle(props, nullptr, 0, &dashStroke_);
+        }
+        return dashStroke_.Get();
+    }
+
     // kind: 0 magnifier, 1 history clock, 2 clipboard, 3 return arrow.
     void DrawLookupGlyph(D2D1_POINT_2F c, float s, int kind, ID2D1Brush* brush) {
         ID2D1StrokeStyle* round = RoundStroke();
@@ -23702,6 +25028,10 @@ class Renderer {
     }
 
     ComPtr<ID2D1StrokeStyle> roundStroke_;
+    ComPtr<ID2D1StrokeStyle> dashStroke_;
+    ComPtr<ID2D1PathGeometry> progressRingGeom_;
+    D2D1_RECT_F progressRingRect_{};
+    int progressRingPercent_ = -1;
     ComPtr<IDWriteTextFormat> lookupBodyFormat_;
     ComPtr<IDWriteTextFormat> lookupExampleFormat_;
     float lookupFormatScale_ = -1.0f;
@@ -23782,33 +25112,46 @@ class Renderer {
     }
 
     void DrawProgressRing(D2D1_RECT_F rect, int percent) {
-        ComPtr<ID2D1PathGeometry> geometry;
-        d2dFactory_->CreatePathGeometry(&geometry);
-        ComPtr<ID2D1GeometrySink> sink;
-        geometry->Open(&sink);
+        const bool sameRect =
+            std::fabs(rect.left - progressRingRect_.left) < 0.01f &&
+            std::fabs(rect.top - progressRingRect_.top) < 0.01f &&
+            std::fabs(rect.right - progressRingRect_.right) < 0.01f &&
+            std::fabs(rect.bottom - progressRingRect_.bottom) < 0.01f;
+        if (!progressRingGeom_ || progressRingPercent_ != percent || !sameRect) {
+            progressRingGeom_.Reset();
+            ComPtr<ID2D1PathGeometry> geometry;
+            if (FAILED(d2dFactory_->CreatePathGeometry(&geometry)) || !geometry) return;
+            ComPtr<ID2D1GeometrySink> sink;
+            if (FAILED(geometry->Open(&sink)) || !sink) return;
 
-        const float cx = (rect.left + rect.right) * 0.5f;
-        const float cy = (rect.top + rect.bottom) * 0.5f;
-        const float rx = (rect.right - rect.left) * 0.5f + 6.0f;
-        const float ry = (rect.bottom - rect.top) * 0.5f + 6.0f;
-        const float start = -3.14159265f * 0.5f;
-        const float sweep = 2.0f * 3.14159265f * Clamp(percent / 100.0f, 0.0f, 1.0f);
-        const int segments = std::max(2, static_cast<int>(48 * percent / 100.0f));
+            const float cx = (rect.left + rect.right) * 0.5f;
+            const float cy = (rect.top + rect.bottom) * 0.5f;
+            const float rx = (rect.right - rect.left) * 0.5f + 6.0f;
+            const float ry = (rect.bottom - rect.top) * 0.5f + 6.0f;
+            const float start = -3.14159265f * 0.5f;
+            const float sweep = 2.0f * 3.14159265f * Clamp(percent / 100.0f, 0.0f, 1.0f);
+            const int segments = std::max(2, static_cast<int>(48 * percent / 100.0f));
 
-        auto pointAt = [&](float a) {
-            return D2D1::Point2F(cx + std::cos(a) * rx, cy + std::sin(a) * ry);
-        };
+            auto pointAt = [&](float a) {
+                return D2D1::Point2F(cx + std::cos(a) * rx, cy + std::sin(a) * ry);
+            };
 
-        sink->BeginFigure(pointAt(start), D2D1_FIGURE_BEGIN_HOLLOW);
-        for (int i = 1; i <= segments; ++i) {
-            const float a = start + sweep * i / segments;
-            sink->AddLine(pointAt(a));
+            sink->BeginFigure(pointAt(start), D2D1_FIGURE_BEGIN_HOLLOW);
+            for (int i = 1; i <= segments; ++i) {
+                const float a = start + sweep * i / segments;
+                sink->AddLine(pointAt(a));
+            }
+            sink->EndFigure(D2D1_FIGURE_END_OPEN);
+            sink->Close();
+
+            progressRingGeom_ = std::move(geometry);
+            progressRingRect_ = rect;
+            progressRingPercent_ = percent;
         }
-        sink->EndFigure(D2D1_FIGURE_END_OPEN);
-        sink->Close();
 
+        if (!progressRingGeom_) return;
         accentBrush_->SetOpacity(0.92f);
-        target_->DrawGeometry(geometry.Get(), accentBrush_.Get(), 3.0f);
+        target_->DrawGeometry(progressRingGeom_.Get(), accentBrush_.Get(), 3.0f);
         accentBrush_->SetOpacity(1.0f);
     }
 
@@ -23872,6 +25215,8 @@ class Renderer {
     ComPtr<ID2D1Bitmap> artBitmap_;
     ComPtr<ID2D1Bitmap> notificationIconBitmap_;
     ComPtr<ID2D1Bitmap> achievementIconBitmap_;
+    ComPtr<ID2D1Bitmap> achievementCoverBitmap_;
+    ComPtr<ID2D1Bitmap> gameBadgeBitmap_;
     ComPtr<ID2D1Bitmap> mediaSourceIconBitmap_;
     ComPtr<ID2D1Bitmap> clipboardIconBitmap_;
     ComPtr<ID2D1Bitmap> clipboardImageBitmap_;
@@ -23886,11 +25231,25 @@ class Renderer {
     float weatherDescFormatSize_ = -1.0f;
     uint64_t notificationIconGeneration_ = 0;
     uint64_t achievementIconGeneration_ = 0;
+    uint64_t achievementCoverGeneration_ = 0;
+    uint64_t gameBadgeGeneration_ = 0;
     uint64_t mediaSourceIconGeneration_ = 0;
     uint64_t clipboardIconGeneration_ = 0;
     uint64_t clipboardImageGeneration_ = 0;
     ComPtr<ID2D1Bitmap> fileTrayIconBitmap_;
     uint64_t fileTrayIconGeneration_ = 0;
+
+    // On-demand 64x64 thumbnails for the Achievements tab: decoded only while
+    // the tab is actively painted and purged immediately when leaving the tab.
+    static constexpr int kAchThumbSlots = 4;
+    struct AchThumbSlot {
+        std::wstring path;
+        ComPtr<ID2D1Bitmap> bmp;
+        bool failed = false;
+    };
+    AchThumbSlot achTabThumbs_[kAchThumbSlots];
+    bool achTabDrawnThisFrame_ = false;
+    bool achTabHasThumbs_ = false;
 
     // ── Lyrics tab state ─────────────────────────────────────────────────────
     KaraokeLayoutCache karaokeCache_;
@@ -25458,6 +26817,14 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     SetCursor(LoadCursorW(nullptr, IDC_HAND));
                     return TRUE;
                 }
+
+                // Achievements tab: clear bin or per-row Discord share button.
+                if (settingsCopy.achievementAlertsEnabled && settingsCopy.achievementDashboardTab &&
+                    currentTab == AchievementsTabIndex(settingsCopy) &&
+                    g_hoveredAchievementAction.load(std::memory_order_relaxed) != -1) {
+                    SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                    return TRUE;
+                }
             }
             break;
 
@@ -25702,6 +27069,42 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 g_layoutDirty = true;
             }
 
+            // Achievements tab hover: row highlight plus clear bin / Discord share button.
+            int hoveredAchRow = -1;
+            int hoveredAchAction = -1;
+            if (settingsCopy.achievementAlertsEnabled && settingsCopy.achievementDashboardTab &&
+                currentTab == AchievementsTabIndex(settingsCopy)) {
+                size_t histCount = 0;
+                {
+                    std::lock_guard lock(g_stateMutex);
+                    histCount = g_state.achievementHistory.size();
+                }
+                const MediaContentPoint achPt = MediaContentFromClient(xPos, yPos);
+                const int cap = AchievementsLayout::VisibleRowCapacity(achPt.height);
+                const int totalInt = static_cast<int>(histCount);
+                const int off = ClampInt(g_achievementScrollOffset.load(std::memory_order_relaxed),
+                                         0, std::max(0, totalInt - cap));
+                const int visCount = std::min(cap, std::max(0, totalInt - off));
+                hoveredAchRow = AchievementsRowAtContentPoint(achPt, visCount);
+                if (histCount > 0 && AchievementsClearHitTest(achPt)) {
+                    hoveredAchAction = -2;
+                } else if (hoveredAchRow >= 0 && settingsCopy.discordEnabled &&
+                           settingsCopy.discordWebhookQuickSend && !settingsCopy.discordWebhookUrl.empty() &&
+                           AchievementsShareHitTest(achPt, hoveredAchRow)) {
+                    hoveredAchAction = hoveredAchRow;
+                }
+            }
+            bool achHoverChanged = false;
+            if (g_hoveredAchievementRow.exchange(hoveredAchRow) != hoveredAchRow) {
+                achHoverChanged = true;
+            }
+            if (g_hoveredAchievementAction.exchange(hoveredAchAction) != hoveredAchAction) {
+                achHoverChanged = true;
+            }
+            if (achHoverChanged) {
+                g_layoutDirty = true;
+            }
+
             // Pressed on a row and moved past the system drag threshold: pick the file up.
             if (s_trayPressActive) {
                 if (!(wParam & MK_LBUTTON)) {
@@ -25735,6 +27138,12 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 g_layoutDirty = true;
             }
             if (g_hoveredDiscordBtn.exchange(-1) != -1) {
+                g_layoutDirty = true;
+            }
+            if (g_hoveredAchievementRow.exchange(-1) != -1) {
+                g_layoutDirty = true;
+            }
+            if (g_hoveredAchievementAction.exchange(-1) != -1) {
                 g_layoutDirty = true;
             }
             return 0;
@@ -26015,6 +27424,50 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     return 0;
                 }
 
+                // Achievements dashboard tab: clear history or share a row to Discord.
+                if (upSettings.achievementAlertsEnabled && upSettings.achievementDashboardTab &&
+                    currentTab == AchievementsTabIndex(upSettings)) {
+                    std::wstring shareMsg;
+                    bool cleared = false;
+                    {
+                        std::lock_guard lock(g_stateMutex);
+                        const int totalInt = static_cast<int>(g_state.achievementHistory.size());
+                        if (totalInt > 0 && AchievementsClearHitTest(cp)) {
+                            g_state.achievementHistory.clear();
+                            g_state.gameArt.sessionUnlockCount = 0;
+                            cleared = true;
+                        } else if (totalInt > 0 && upSettings.discordEnabled &&
+                                   upSettings.discordWebhookQuickSend && !upSettings.discordWebhookUrl.empty()) {
+                            const int cap = AchievementsLayout::VisibleRowCapacity(cp.height);
+                            const int off = ClampInt(g_achievementScrollOffset.load(std::memory_order_relaxed),
+                                                     0, std::max(0, totalInt - cap));
+                            const int visCount = std::min(cap, std::max(0, totalInt - off));
+                            const int row = AchievementsRowAtContentPoint(cp, visCount);
+                            if (row >= 0 && AchievementsShareHitTest(cp, row)) {
+                                const size_t idx = static_cast<size_t>(off + row);
+                                if (idx < g_state.achievementHistory.size()) {
+                                    const AchievementHistoryEntry& e = g_state.achievementHistory[idx];
+                                    shareMsg = FormatAchievementDiscordMessage(
+                                        e.game, e.title, e.description, e.tier, e.rarityPercent);
+                                }
+                            }
+                        }
+                    }
+                    if (cleared) {
+                        g_achievementScrollOffset.store(0, std::memory_order_relaxed);
+                        g_hoveredAchievementRow.store(-1, std::memory_order_relaxed);
+                        g_hoveredAchievementAction.store(-1, std::memory_order_relaxed);
+                        g_layoutDirty = true;
+                        return 0;
+                    }
+                    if (!shareMsg.empty()) {
+                        DiscordModule::SendWebhookMessageAsync(std::move(shareMsg));
+                        g_layoutDirty = true;
+                        return 0;
+                    }
+                    return 0;
+                }
+
                 if (upSettings.discordEnabled && upSettings.discordDashboardTab &&
                     currentTab == DiscordTabIndex(upSettings)) {
                     DiscordSnapshot dSnap;
@@ -26156,8 +27609,34 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 return 0;
             }
             s_lastWheelStep = wheelNow;
-            StepIdleTab(s_wheelAccum > 0 ? -1 : 1);  // wheel up = previous tab
+            const int stepDir = (s_wheelAccum > 0) ? -1 : 1;  // wheel up = previous / scroll up
             s_wheelAccum = 0;
+
+            // On the Achievements tab, scroll the history list first and only
+            // switch tabs when already at the top/bottom scroll boundary.
+            const Settings wheelSettings = GetSettingsCopy();
+            if (wheelSettings.achievementAlertsEnabled && wheelSettings.achievementDashboardTab &&
+                NormalizedTabIndex(wheelSettings) == AchievementsTabIndex(wheelSettings)) {
+                size_t histCount = 0;
+                {
+                    std::lock_guard lock(g_stateMutex);
+                    histCount = g_state.achievementHistory.size();
+                }
+                const int cap = AchievementsLayout::VisibleRowCapacity(MediaLayout::kExpandedHeight);
+                const int maxOffset = std::max(0, static_cast<int>(histCount) - cap);
+                if (maxOffset > 0) {
+                    const int curOff = ClampInt(g_achievementScrollOffset.load(std::memory_order_relaxed),
+                                                0, maxOffset);
+                    const int nextOff = ClampInt(curOff + stepDir, 0, maxOffset);
+                    if (nextOff != curOff) {
+                        g_achievementScrollOffset.store(nextOff, std::memory_order_relaxed);
+                        g_layoutDirty = true;
+                        return 0;
+                    }
+                }
+            }
+
+            StepIdleTab(stepDir);
             return 0;
         }
 
@@ -26405,7 +27884,11 @@ DWORD WINAPI RenderThreadProc(void*) {
                 for (AchievementSnapshot& queued : g_achievementQueue) {
                     queued.icon = PixelsRef();
                 }
+                g_state.gameArt.blurredBackdrop = PixelsRef();
+                g_state.gameArt.badgeIcon = PixelsRef();
+                g_state.gameArt.hasAccent = false;
             }
+            ReleaseAchievementChimeBuffer();
             SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1),
                                      static_cast<SIZE_T>(-1));
             NotifyKeyboardThreadSettingChanged();
@@ -26850,8 +28333,10 @@ DWORD WINAPI RenderThreadProc(void*) {
                                     (g_settings.gameOverlayShowDisk ? 1 : 0);
 
             const bool compact = g_settings.gameOverlayCompact;
+            const bool showGameBadge = g_settings.gameOverlayShowGameBadge &&
+                                       static_cast<bool>(snapshot.gameArt.badgeIcon);
             primary.width = GameOverlayLayout::Width(compact, g_settings.gameOverlayShowFps,
-                                                     metricCount) * g_settings.sizeScale;
+                                                     metricCount, showGameBadge) * g_settings.sizeScale;
             primary.height = GameOverlayLayout::For(compact).height * g_settings.sizeScale;
         }
         if (primary.kind == IslandKind::Media) {
@@ -27104,25 +28589,34 @@ DWORD WINAPI RenderThreadProc(void*) {
         const bool mediaAnimating =
             mediaShown && (snapshot.media.playing || isHoverExpanded || pinned);
 
-        // Transient alert pills. All expire within a few seconds, so treating them as
-        // continuous cannot run away.
-        //
-        // Device, Bluetooth and Do Not Disturb are here only when the countdown bar
-        // is switched on, since that bar is the one thing on them that moves.
+        // Transient alert pills. BatteryLow and DiscordCall pulse continuously.
+        // Achievement, Clipboard, and Notification only need 60Hz redraws while a
+        // countdown bar is active or their marquee text actually overflows.
         const auto isTransientPill = [](IslandKind kind) {
-            return kind == IslandKind::BatteryLow || kind == IslandKind::Clipboard ||
-                   kind == IslandKind::Notification || kind == IslandKind::DiscordCall ||
-                   kind == IslandKind::Achievement;
+            return kind == IslandKind::BatteryLow || kind == IslandKind::DiscordCall;
         };
         const auto hasCountdownBar = [](IslandKind kind) {
             return kind == IslandKind::Device || kind == IslandKind::Bluetooth ||
                    kind == IslandKind::DoNotDisturb;
         };
         const bool countdownBarsOn = g_settings.statusCountdownProgress;
+        const bool achShown = primary.kind == IslandKind::Achievement ||
+                              (secondary && secondary->kind == IslandKind::Achievement);
+        const bool achHasCountdown =
+            countdownBarsOn && (snapshot.achievement.unlocked || snapshot.achievement.maxProgress <= 0.0);
+        const bool achShimmerActive = snapshot.achievement.unlocked && (now < snapshot.achievement.shimmerUntil);
+        const bool achAnimating = achShown && (achHasCountdown || achShimmerActive || renderer.AchievementMarqueeActive());
+        const bool clipShown = primary.kind == IslandKind::Clipboard ||
+                               (secondary && secondary->kind == IslandKind::Clipboard);
+        const bool clipAnimating = clipShown && (countdownBarsOn || renderer.ClipboardMarqueeActive());
+        const bool notifShown = primary.kind == IslandKind::Notification ||
+                                (secondary && secondary->kind == IslandKind::Notification);
+        const bool notifAnimating = notifShown && (countdownBarsOn || renderer.NotificationMarqueeActive());
 
         const bool continuousAnimation =
             mediaAnimating || isTransientPill(primary.kind) ||
             (secondary && isTransientPill(secondary->kind)) ||
+            achAnimating || clipAnimating || notifAnimating ||
             (countdownBarsOn && (hasCountdownBar(primary.kind) ||
                                  (secondary && hasCountdownBar(secondary->kind))));
         if (continuousAnimation) {
@@ -27189,9 +28683,15 @@ DWORD WINAPI RenderThreadProc(void*) {
         static uint64_t prevSrcIconGen = 0;
         static uint64_t prevNotifIconGen = 0;
         static uint64_t prevAchIconGen = 0;
+        static double prevAchStartedAt = -1.0;
         static std::wstring prevAchId;
         static double prevAchProgress = -1.0;
         static bool prevAchUnlocked = false;
+        static int prevAchQueued = 0;
+        static size_t prevAchHistCount = 0;
+        static int prevAchScroll = 0;
+        static uint64_t prevGameBadgeGen = 0;
+        static uint64_t prevGameCoverGen = 0;
         static uint64_t prevClipIconGen = 0;
         static int prevCpu = -1;
         static int prevRam = -1;
@@ -27260,6 +28760,7 @@ DWORD WINAPI RenderThreadProc(void*) {
                 snapshot.discord.windowPeek != prevDiscPeek ||
                 snapshot.discord.statusNotice != prevDiscNotice)));
 
+        const int curAchScroll = g_achievementScrollOffset.load(std::memory_order_relaxed);
         if (snapshot.media.artGeneration != prevArtGen ||
             snapshot.media.sourceIconGeneration != prevSrcIconGen ||
             snapshot.media.title != prevMediaTitle ||
@@ -27270,9 +28771,15 @@ DWORD WINAPI RenderThreadProc(void*) {
             snapshot.media.playing != prevPlaying ||
             snapshot.notification.icon->generation != prevNotifIconGen ||
             snapshot.achievement.icon->generation != prevAchIconGen ||
+            snapshot.achievement.startedAt != prevAchStartedAt ||
             snapshot.achievement.achievementId != prevAchId ||
             snapshot.achievement.progress != prevAchProgress ||
             snapshot.achievement.unlocked != prevAchUnlocked ||
+            snapshot.achievement.queuedCount != prevAchQueued ||
+            snapshot.achievementHistory.size() != prevAchHistCount ||
+            curAchScroll != prevAchScroll ||
+            snapshot.gameArt.badgeIcon->generation != prevGameBadgeGen ||
+            snapshot.gameArt.blurredBackdrop->generation != prevGameCoverGen ||
             snapshot.clipboard.appIcon->generation != prevClipIconGen ||
             systemMetricsChanged ||
             discordChanged ||
@@ -27289,9 +28796,15 @@ DWORD WINAPI RenderThreadProc(void*) {
             prevPlaying = snapshot.media.playing;
             prevNotifIconGen = snapshot.notification.icon->generation;
             prevAchIconGen = snapshot.achievement.icon->generation;
+            prevAchStartedAt = snapshot.achievement.startedAt;
             prevAchId = snapshot.achievement.achievementId;
             prevAchProgress = snapshot.achievement.progress;
             prevAchUnlocked = snapshot.achievement.unlocked;
+            prevAchQueued = snapshot.achievement.queuedCount;
+            prevAchHistCount = snapshot.achievementHistory.size();
+            prevAchScroll = curAchScroll;
+            prevGameBadgeGen = snapshot.gameArt.badgeIcon->generation;
+            prevGameCoverGen = snapshot.gameArt.blurredBackdrop->generation;
             prevClipIconGen = snapshot.clipboard.appIcon->generation;
             prevCpu = snapshot.system.cpuPercent;
             prevRam = snapshot.system.memoryPercent;
@@ -27602,6 +29115,7 @@ void WhTool_ModSettingsChanged() {
 }
 
 void WhTool_ModUninit() {
+    ReleaseAchievementChimeBuffer();
     if (g_hwnd) {
         PostMessageW(g_hwnd, WM_CLOSE, 0, 0);
     }

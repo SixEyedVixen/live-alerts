@@ -4,19 +4,17 @@
 // @author SixEyedVixen
 // @enabled true
 
-declare const phoenix: any;
-
 (function () {
     const BRIDGE_PORT = 6469;
     const HTTP_BASE = `http://127.0.0.1:${BRIDGE_PORT}`;
     const WS_URL = `ws://127.0.0.1:${BRIDGE_PORT}/ws`;
 
-    const phx: any = typeof phoenix !== "undefined" ? phoenix : (globalThis as any).phoenix;
+    const phx = typeof phoenix !== "undefined" ? phoenix : globalThis.phoenix;
     if (!phx) {
         return;
     }
 
-    const logInfo = (msg: string) => {
+    const logInfo = (msg) => {
         try {
             phx.log?.info?.(`[LiveAlertsBridge] ${msg}`);
         } catch {
@@ -24,7 +22,7 @@ declare const phoenix: any;
         }
     };
 
-    const logWarn = (msg: string) => {
+    const logWarn = (msg) => {
         try {
             phx.log?.warn?.(`[LiveAlertsBridge] ${msg}`);
         } catch {
@@ -32,30 +30,25 @@ declare const phoenix: any;
         }
     };
 
-    type BridgeCommand = {
-        cmd: string;
-        channelId?: string;
-    };
-
-    let ws: any = null;
+    let ws = null;
     let wsConnected = false;
     let nextConnectAttemptAt = 0;
     let backoffMs = 2000;
     const MAX_BACKOFF_MS = 30000;
-    let pollTimer: any = null;
-    let voicePushTimer: any = null;
+    let pollTimer = null;
+    let voicePushTimer = null;
     let httpInFlight = false;
     let unloaded = false;
-    const cleanups: Array<() => void> = [];
+    const cleanups = [];
 
     // Resolve fetch and WebSocket constructors once instead of re-binding on every event
-    const fetchFn: any =
+    const fetchFn =
         typeof fetch === "function"
             ? fetch
             : typeof phx.fetch === "function"
               ? phx.fetch.bind(phx)
               : null;
-    const WsCtor: any = (globalThis as any).WebSocket ?? phx.WebSocket ?? null;
+    const WsCtor = globalThis.WebSocket ?? phx.WebSocket ?? null;
     const hasWebSocket = typeof WsCtor === "function";
 
     // Local voice tracking state so incremental VOICE_STATE_UPDATE events produce complete snapshots
@@ -68,7 +61,7 @@ declare const phoenix: any;
         selfMute: false,
         selfDeaf: false,
     };
-    const membersMap = new Map<string, { id: string; name: string; speaking: boolean; mute: boolean; deaf: boolean }>();
+    const membersMap = new Map();
     let unreadCount = 0;
 
     function bumpBackoff() {
@@ -81,7 +74,7 @@ declare const phoenix: any;
         nextConnectAttemptAt = 0;
     }
 
-    function processCommandList(data: any) {
+    function processCommandList(data) {
         if (data && Array.isArray(data.commands)) {
             for (let i = 0; i < data.commands.length; ++i) {
                 handleInboundCommand(data.commands[i]);
@@ -89,7 +82,7 @@ declare const phoenix: any;
         }
     }
 
-    function sendHttpEvent(payload: Record<string, unknown>, urgent = false) {
+    function sendHttpEvent(payload, urgent = false) {
         if (!fetchFn || unloaded) return;
         const now = Date.now();
         // When Live Alerts is closed or deep-sleeping, avoid piling up doomed HTTP requests
@@ -100,8 +93,8 @@ declare const phoenix: any;
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(payload),
             })
-                .then((res: any) => (res && typeof res.json === "function" ? res.json() : null))
-                .then((data: any) => {
+                .then((res) => (res && typeof res.json === "function" ? res.json() : null))
+                .then((data) => {
                     resetBackoff();
                     processCommandList(data);
                 })
@@ -123,8 +116,8 @@ declare const phoenix: any;
 
         try {
             fetchFn(`${HTTP_BASE}/poll`, { method: "GET" })
-                .then((res: any) => (res && typeof res.json === "function" ? res.json() : null))
-                .then((data: any) => {
+                .then((res) => (res && typeof res.json === "function" ? res.json() : null))
+                .then((data) => {
                     httpInFlight = false;
                     resetBackoff();
                     processCommandList(data);
@@ -139,7 +132,7 @@ declare const phoenix: any;
         }
     }
 
-    function sendPayload(payload: Record<string, unknown>, urgent = false) {
+    function sendPayload(payload, urgent = false) {
         if (unloaded) return;
         if (ws && wsConnected && ws.readyState === 1) {
             try {
@@ -184,7 +177,7 @@ declare const phoenix: any;
                 sendPayload({ type: "hello", client: "phoenix-sunbird", version: "1.0.0" }, true);
                 pushVoiceSnapshot(true);
             };
-            socket.onmessage = (evt: any) => {
+            socket.onmessage = (evt) => {
                 try {
                     const msg = JSON.parse(String(evt?.data ?? evt ?? "{}"));
                     if (msg && typeof msg.cmd === "string") {
@@ -214,7 +207,7 @@ declare const phoenix: any;
         }
     }
 
-    function handleInboundCommand(c: BridgeCommand) {
+    function handleInboundCommand(c) {
         if (!c || !c.cmd) return;
         const voiceApi = phx.voice ?? phx.rtc ?? phx.calls ?? null;
         try {
@@ -252,7 +245,7 @@ declare const phoenix: any;
             clearTimeout(voicePushTimer);
             voicePushTimer = null;
         }
-        const members: Array<{ id: string; name: string; speaking: boolean; mute: boolean; deaf: boolean }> = [];
+        const members = [];
         for (const m of membersMap.values()) {
             members.push(m);
             if (members.length >= 8) break;
@@ -281,7 +274,7 @@ declare const phoenix: any;
         }, 40);
     }
 
-    function resolveSelfId(): string {
+    function resolveSelfId() {
         if (selfUserId) return selfUserId;
         try {
             const u = phx.user?.getCurrentUser?.() ?? phx.users?.getCurrentUser?.() ?? phx.currentUser;
@@ -292,13 +285,15 @@ declare const phoenix: any;
         return selfUserId;
     }
 
-    function resolveChannelMeta(channelId: string): { channelName: string; guildName: string } {
+    function resolveChannelMeta(channelId) {
         let channelName = "";
         let guildName = "";
         try {
             const ch = phx.channels?.getChannel?.(channelId) ?? phx.stores?.ChannelStore?.getChannel?.(channelId);
             if (ch) {
-                channelName = String(ch.name || (ch.rawRecipients?.[0]?.username ? `@${ch.rawRecipients[0].username}` : "") || "Voice");
+                channelName = String(
+                    ch.name || (ch.rawRecipients?.[0]?.username ? `@${ch.rawRecipients[0].username}` : "") || "Voice"
+                );
                 if (ch.guild_id || ch.guildId) {
                     const gId = ch.guild_id ?? ch.guildId;
                     const g = phx.guilds?.getGuild?.(gId) ?? phx.stores?.GuildStore?.getGuild?.(gId);
@@ -313,7 +308,7 @@ declare const phoenix: any;
         return { channelName, guildName };
     }
 
-    function resolveDisplayName(userId: string, fallbackMember?: any): string {
+    function resolveDisplayName(userId, fallbackMember) {
         if (fallbackMember?.nick) return String(fallbackMember.nick);
         if (fallbackMember?.user?.global_name) return String(fallbackMember.user.global_name);
         if (fallbackMember?.user?.username) return String(fallbackMember.user.username);
@@ -326,7 +321,7 @@ declare const phoenix: any;
         return userId ? `User ${userId.slice(-4)}` : "Unknown";
     }
 
-    function subscribeGateway(camelName: string, upperName: string, handler: (data: any) => void) {
+    function subscribeGateway(camelName, upperName, handler) {
         const gw = phx.gateway;
         if (!gw) return;
         try {
@@ -380,7 +375,7 @@ declare const phoenix: any;
         }
     }
 
-    function listContainsId(list: any[], targetId: string): boolean {
+    function listContainsId(list, targetId) {
         for (let i = 0; i < list.length; ++i) {
             if (String(list[i]) === targetId) return true;
         }
@@ -388,7 +383,7 @@ declare const phoenix: any;
     }
 
     // 1. Voice state changes (join, leave, channel member sync, self mute/deafen)
-    subscribeGateway("voiceStateUpdate", "VOICE_STATE_UPDATE", (ev: any) => {
+    subscribeGateway("voiceStateUpdate", "VOICE_STATE_UPDATE", (ev) => {
         if (!ev) return;
         const myId = resolveSelfId();
         const userId = String(ev.user_id ?? ev.userId ?? "");
@@ -458,7 +453,7 @@ declare const phoenix: any;
     });
 
     // 2. Speaking indicator updates
-    subscribeGateway("speaking", "SPEAKING", (ev: any) => {
+    subscribeGateway("speaking", "SPEAKING", (ev) => {
         if (!ev) return;
         const userId = String(ev.user_id ?? ev.userId ?? "");
         const speaking = Boolean(ev.speaking);
@@ -472,11 +467,11 @@ declare const phoenix: any;
     });
 
     // 3. Incoming calls (DM / Group ringing)
-    subscribeGateway("callCreate", "CALL_CREATE", (ev: any) => {
+    subscribeGateway("callCreate", "CALL_CREATE", (ev) => {
         if (!ev) return;
         const chanId = String(ev.channel_id ?? ev.channelId ?? "");
         const myId = resolveSelfId();
-        const ringingList: any[] = Array.isArray(ev.ringing) ? ev.ringing : [];
+        const ringingList = Array.isArray(ev.ringing) ? ev.ringing : [];
         const isRingingMe = ringingList.length === 0 || !myId || listContainsId(ringingList, myId);
         if (!isRingingMe) return;
 
@@ -494,23 +489,23 @@ declare const phoenix: any;
         );
     });
 
-    subscribeGateway("callUpdate", "CALL_UPDATE", (ev: any) => {
+    subscribeGateway("callUpdate", "CALL_UPDATE", (ev) => {
         if (!ev) return;
         const chanId = String(ev.channel_id ?? ev.channelId ?? "");
         const myId = resolveSelfId();
-        const ringingList: any[] = Array.isArray(ev.ringing) ? ev.ringing : [];
+        const ringingList = Array.isArray(ev.ringing) ? ev.ringing : [];
         if (myId && !listContainsId(ringingList, myId)) {
             sendPayload({ type: "incoming_call", active: false, channelId: chanId }, true);
         }
     });
 
-    subscribeGateway("callDelete", "CALL_DELETE", (ev: any) => {
+    subscribeGateway("callDelete", "CALL_DELETE", (ev) => {
         const chanId = String(ev?.channel_id ?? ev?.channelId ?? "");
         sendPayload({ type: "incoming_call", active: false, channelId: chanId }, true);
     });
 
     // 4. Unread DM & mention previews
-    subscribeGateway("messageCreate", "MESSAGE_CREATE", (ev: any) => {
+    subscribeGateway("messageCreate", "MESSAGE_CREATE", (ev) => {
         const msg = ev?.message ?? ev;
         if (!msg) return;
         const myId = resolveSelfId();
@@ -519,7 +514,7 @@ declare const phoenix: any;
 
         const isDm = !msg.guild_id && !msg.guildId;
         const mentionsMe =
-            Boolean(myId && Array.isArray(msg.mentions) && msg.mentions.some((m: any) => String(m.id) === myId)) ||
+            Boolean(myId && Array.isArray(msg.mentions) && msg.mentions.some((m) => String(m.id) === myId)) ||
             Boolean(msg.mention_everyone);
 
         if (!isDm && !mentionsMe) return;

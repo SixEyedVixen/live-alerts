@@ -11,14 +11,23 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   validate:
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      should_release: ${{ steps.meta.outputs.should_release }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Validate Windhawk mod metadata & source sanity
+      - name: Validate Windhawk mod, Sunbird bridge, and helper script
+        id: meta
         shell: pwsh
         run: |
           $modPath = "live-alerts.wh.cpp"
@@ -35,14 +44,59 @@ jobs:
           if (-not $content.Contains("AchievementAlertsEnabled")) {
               throw "Missing AchievementAlertsEnabled setting"
           }
-          Write-Host "Windhawk mod metadata and achievement alert symbols verified."
 
-      - name: Package Sunbird bridge artifact
+          $versionMatch = [regex]::Match($content, '(?m)^\s*//\s*@version\s+([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)[ \t]*\r?$')
+          if (-not $versionMatch.Success) {
+              throw "Could not parse // @version from $modPath"
+          }
+          $version = $versionMatch.Groups[1].Value
+
+          $bridgePath = "sunbird-live-alerts-bridge/index.js"
+          if (-not (Test-Path $bridgePath)) { throw "Missing $bridgePath" }
+          node --check $bridgePath
+          if ($LASTEXITCODE -ne 0) {
+              throw "JavaScript syntax check failed for $bridgePath"
+          }
+
+          $psHelperPath = "tools/send-live-alert-achievement.ps1"
+          if (-not (Test-Path $psHelperPath)) { throw "Missing $psHelperPath" }
+          $parseErrors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $psHelperPath), [ref]$null, [ref]$parseErrors)
+          if ($parseErrors -and $parseErrors.Count -gt 0) {
+              $msg = ($parseErrors | ForEach-Object { $_.Message }) -join "; "
+              throw "PowerShell syntax check failed for ${psHelperPath}: $msg"
+          }
+
+          if ($env:GITHUB_REF.StartsWith("refs/tags/v")) {
+              $tag = $env:GITHUB_REF_NAME
+              $shouldRelease = "true"
+          } elseif ($env:GITHUB_REF -eq "refs/heads/main" -or $env:GITHUB_EVENT_NAME -eq "workflow_dispatch") {
+              $tag = "v$version"
+              $existingTag = git ls-remote --tags origin "refs/tags/$tag"
+              if ([string]::IsNullOrWhiteSpace($existingTag)) {
+                  $shouldRelease = "true"
+                  Write-Host "Auto-release enabled: tag $tag does not exist yet."
+              } else {
+                  $shouldRelease = "false"
+                  Write-Host "Skipping auto-release: tag $tag already exists."
+              }
+          } else {
+              $tag = "v$version"
+              $shouldRelease = "false"
+          }
+
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding UTF8
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding UTF8
+          "should_release=$shouldRelease" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding UTF8
+          Write-Host "Verified mod v$version, Sunbird JS bridge, and PowerShell helper (tag=$tag, should_release=$shouldRelease)."
+
+      - name: Package release artifacts
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item "live-alerts.wh.cpp" "dist/live-alerts.wh.cpp"
           Compress-Archive -Path "sunbird-live-alerts-bridge/*" -DestinationPath "dist/sunbird-live-alerts-bridge.zip" -Force
+          Copy-Item "tools/send-live-alert-achievement.ps1" "dist/send-live-alert-achievement.ps1"
           Get-ChildItem dist
 
       - name: Upload build artifacts
@@ -53,7 +107,7 @@ jobs:
 
   release:
     needs: validate
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: needs.validate.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Download release artifacts
@@ -65,7 +119,11 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.validate.outputs.tag }}
+          name: Live Alerts ${{ needs.validate.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           generate_release_notes: true
           files: |
             dist/live-alerts.wh.cpp
             dist/sunbird-live-alerts-bridge.zip
+            dist/send-live-alert-achievement.ps1
