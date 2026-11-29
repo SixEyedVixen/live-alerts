@@ -50,6 +50,16 @@
               : null;
     const WsCtor = globalThis.WebSocket ?? phx.WebSocket ?? null;
     const hasWebSocket = typeof WsCtor === "function";
+    const resolveTimerFn = (name) => {
+        const g = typeof globalThis !== "undefined" ? globalThis : null;
+        if (g && typeof g[name] === "function") return g[name].bind(g);
+        if (typeof phx[name] === "function") return phx[name].bind(phx);
+        return null;
+    };
+    const setIntervalFn = typeof setInterval === "function" ? setInterval : resolveTimerFn("setInterval");
+    const clearIntervalFn = typeof clearInterval === "function" ? clearInterval : resolveTimerFn("clearInterval");
+    const setTimeoutFn = typeof setTimeout === "function" ? setTimeout : resolveTimerFn("setTimeout");
+    const clearTimeoutFn = typeof clearTimeout === "function" ? clearTimeout : resolveTimerFn("clearTimeout");
 
     // Local voice tracking state so incremental VOICE_STATE_UPDATE events produce complete snapshots
     let selfUserId = "";
@@ -134,6 +144,9 @@
 
     function sendPayload(payload, urgent = false) {
         if (unloaded) return;
+        if (!wsConnected && hasWebSocket && !setIntervalFn) {
+            connectWebSocket();
+        }
         if (ws && wsConnected && ws.readyState === 1) {
             try {
                 ws.send(JSON.stringify(payload));
@@ -242,7 +255,7 @@
 
     function emitVoiceSnapshotNow() {
         if (voicePushTimer !== null) {
-            clearTimeout(voicePushTimer);
+            clearTimeoutFn?.(voicePushTimer);
             voicePushTimer = null;
         }
         const members = [];
@@ -262,13 +275,13 @@
     }
 
     function pushVoiceSnapshot(immediate = false) {
-        if (immediate) {
+        if (immediate || !setTimeoutFn) {
             emitVoiceSnapshotNow();
             return;
         }
         // Coalesce rapid member-sync bursts when joining a populated voice channel
         if (voicePushTimer !== null) return;
-        voicePushTimer = setTimeout(() => {
+        voicePushTimer = setTimeoutFn(() => {
             voicePushTimer = null;
             emitVoiceSnapshotNow();
         }, 40);
@@ -548,26 +561,28 @@
         sendPayload({ type: "hello", client: "phoenix-sunbird", version: "1.0.0" }, true);
     }
 
-    pollTimer = setInterval(() => {
-        if (!wsConnected) {
-            if (hasWebSocket) {
-                connectWebSocket();
-            } else {
-                pollCommands();
+    if (setIntervalFn) {
+        pollTimer = setIntervalFn(() => {
+            if (!wsConnected) {
+                if (hasWebSocket) {
+                    connectWebSocket();
+                } else {
+                    pollCommands();
+                }
             }
-        }
-    }, 2000);
+        }, 2000);
+    }
 
     // Optional unload hook if Sunbird supports plugin teardown
     if (typeof phx.onUnload === "function") {
         phx.onUnload(() => {
             unloaded = true;
             if (pollTimer !== null) {
-                clearInterval(pollTimer);
+                clearIntervalFn?.(pollTimer);
                 pollTimer = null;
             }
             if (voicePushTimer !== null) {
-                clearTimeout(voicePushTimer);
+                clearTimeoutFn?.(voicePushTimer);
                 voicePushTimer = null;
             }
             for (const fn of cleanups) {

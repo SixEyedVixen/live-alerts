@@ -11231,7 +11231,7 @@ bool HandleExternalAchievementPayload(const std::string& json) {
             entry.tier = resolvedTier;
             entry.rarityPercent = rarityCopy;
             entry.unlockTime = unlockTimeCopy;
-            g_state.achievementHistory.push_front(std::move(entry));
+            g_state.achievementHistory.insert(g_state.achievementHistory.begin(), std::move(entry));
             while (g_state.achievementHistory.size() > kMaxAchievementHistory) {
                 g_state.achievementHistory.pop_back();
             }
