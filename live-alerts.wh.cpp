@@ -21,11 +21,11 @@ A deeply customizable, native Direct2D desktop overlay and HUD for Windows, buil
 ## Core Modules & Capabilities
 
 - **True Deep Sleep & Hotkey-Only Mode (`Behavior`):** Optionally starts hidden (`StartHidden`), tears down D2D/GDI bitmaps and trims working set while hidden (`DeepSleepWhenHidden`), suspends background pollers/global hooks (`DisableHooksWhenSleeping`), and wakes cleanly on hotkey (default **Ctrl+Alt+D**) or configured alerts.
-- **Real Game FPS via Windows ETW (`Modules.RealGameFps`):** Tracks live foreground DXGI / D3D9 frame presentation pacing in-process using Windows ETW without RTSS or MSI Afterburner. Only runs while the Game Overlay or Hardware Monitor tab is visible (requires running Windhawk elevated or membership in `Performance Log Users`).
+- **Real Game FPS via Windows ETW (`Modules.RealGameFps`):** Tracks live foreground DXGI / D3D9 frame presentation pacing in-process using Windows ETW without RTSS or MSI Afterburner. Only runs while the Game Overlay or Hardware Monitor tab is visible. Requires your Windows account to be in `Performance Log Users` (the mod runs inside explorer.exe, which is never elevated, so running Windhawk as admin does not help). Right-click the island > **Enable real game FPS** to add yourself with one admin prompt, then sign out and back in. **Ctrl+Alt+H** (or right-click > **Hardware monitor**) switches hardware monitoring on or off; off means no CPU/GPU/RAM/FPS sampling at all, and the choice is remembered.
 - **Discord Phoenix (Sunbird) & Desktop (`Discord`):**
   - **Tier 1 (OS & Window APIs):** `phoenix.exe` / `discord*.exe` voice/mic detection, per-app volume slider & mute (`ISimpleAudioVolume`), configurable Mute/Deafen shortcuts, window-title channel/unread peek, Blurple toast highlight + click-to-focus, and 1-click Webhook send buttons on Clipboard, Quick Lookup, File Tray, and the Discord tab.
   - **Tier 2 (Local RPC Pipe):** Toggleable Rich Presence (`SET_ACTIVITY`) broadcaster for SMTC playback and Focus Timer over `\\.\pipe\discord-ipc-0..9`.
-  - **Tier 3 (Sunbird Bridge):** Toggleable localhost WebSocket + HTTP server (`127.0.0.1:6469`) for live voice channel participants, active speaker rings, 2-way Mute/Deafen/Leave controls, incoming call Accept/Decline pills, and unread DM/mention previews.
+  - **Sunbird plugin:** the Live Alerts Bridge plugin for Discord Phoenix sends new DMs, mentions and opt-in role pings to `127.0.0.1:6469`. Mute/Deafen buttons appear while you're in a call and press Discord's own shortcuts in the Discord window, then hand focus back.
 - **Media & Live Synced Lyrics:** Cross-source SMTC playback controls, audio visualizer, optional collapsed lyrics strip, immersive lyrics view, LRCLIB disk cache, and per-output Bluetooth/speaker timing offset.
 - **Hardware & System HUD:** CPU, RAM, GPU, Disk, live network throughput, Windows volume/brightness/battery/Bluetooth/USB/CapsLock/DND status alerts, and hardware mic/camera privacy dots.
 - **Achievement Alerts (`Modules.AchievementAlertsEnabled`):** Native Direct2D achievement unlock and progress popups driven by **Exoplanetes** via deep-sleep-safe `WM_COPYDATA` (`'LAEV'`) or the localhost HTTP/WebSocket bridge (`127.0.0.1:6469`).
@@ -50,49 +50,44 @@ A deeply customizable, native Direct2D desktop overlay and HUD for Windows, buil
 // ==WindhawkModSettings==
 /*
 - Behavior:
-  - StartHidden: false
-    $name: Start hidden (hotkey-only sleep)
-    $description: Start the overlay hidden and deep-sleeping on launch until you press the Hide/Show hotkey.
-  - DeepSleepWhenHidden: true
-    $name: Deep sleep when hidden
-    $description: Pause background polling threads (media, notifications, weather, lyrics, bluetooth, discord), release Direct2D backing buffers, stop ETW tracing, and trim RAM while hidden.
-  - WakeMode: all
-    $name: Wake behavior when hidden
-    $description: Controls what can wake an auto-hidden overlay. Hotkey Only keeps 0% background wake activity until you press the Hide/Show hotkey.
-    $options:
-      - all: Wake on alerts, media & hover
-      - events: Wake on alerts & media only
-      - hotkey: Hotkey only (strict zero wake)
-  - DisableHooksWhenSleeping: true
-    $name: Disable input hooks while sleeping
-    $description: Unhook global keyboard (Caps Lock) and mouse wake hooks while deep-sleeping so zero desktop input hooks stay active.
-  - AutoHideIdleSeconds: '0'
-    $name: Auto-hide timer (all states)
-    $description: Hide the overlay after this many seconds of inactivity. Choose -1 to stay hidden unless triggered.
-    $options:
-      - '-1': Hide instantly when idle
-      - '0': Never auto-hide (default)
-      - '5': Hide after 5 seconds
-      - '10': Hide after 10 seconds
-      - '30': Hide after 30 seconds
-      - '60': Hide after 60 seconds
-  - AutoHideFullscreen: true
-    $name: Hide in full screen apps/games
-    $description: Automatically hide the overlay when a fullscreen window or game is active.
   - AlwaysOnTop: true
     $name: Always on top
-    $description: Keeps the overlay above other windows.
+    $description: Keep the island above other windows.
   - ExpandOnHover: true
     $name: Expand on hover
-    $description: Expand automatically when hovered. Turn off to require a click to expand.
-  $name: 1. Behavior & Deep Sleep
+    $description: Off means you click to expand.
+  - AutoHideFullscreen: true
+    $name: Hide in full-screen apps and games
+  - AutoHideIdleSeconds: '0'
+    $name: Auto-hide when idle
+    $options:
+      - '0': Never (default)
+      - '5': After 5 seconds
+      - '10': After 10 seconds
+      - '30': After 30 seconds
+      - '60': After 60 seconds
+      - '-1': Immediately
+  - StartHidden: false
+    $name: Start hidden
+    $description: Stay hidden at startup until you press the Hide/Show hotkey.
+  - DeepSleepWhenHidden: true
+    $name: Deep sleep while hidden
+    $description: Pause background work and free memory while the island is hidden.
+  - WakeMode: all
+    $name: What can wake it while hidden
+    $options:
+      - all: Alerts, media and hover
+      - events: Alerts and media
+      - hotkey: Hotkey only
+  - DisableHooksWhenSleeping: true
+    $name: Drop keyboard and mouse hooks while asleep
+  $name: 1. Behavior
 - Shortcuts:
   - HideShowHotkeyEnabled: true
-    $name: Enable Hide/Show hotkey
-    $description: Toggle overlay visibility instantly. Required to bring back a hidden or StartHidden overlay.
+    $name: Hide/Show hotkey
+    $description: Needed to bring the island back after hiding it.
   - HideShowModifiers: ctrl_alt
-    $name: Hide/Show modifiers
-    $description: Modifier keys combined with the key below.
+    $name: Hide/Show - modifiers
     $options:
       - ctrl_alt: Ctrl + Alt
       - ctrl_shift: Ctrl + Shift
@@ -100,11 +95,10 @@ A deeply customizable, native Direct2D desktop overlay and HUD for Windows, buil
       - win_alt: Win + Alt
       - ctrl_alt_shift: Ctrl + Alt + Shift
   - HideShowKey: "D"
-    $name: Hide/Show key
-    $description: Single A-Z or 0-9 key combined with the modifiers above (defaults to D if blank/invalid).
+    $name: Hide/Show - key
+    $description: One letter or digit (default D).
   - LookupModifiers: ctrl_alt
-    $name: Quick Lookup modifiers
-    $description: Modifier keys combined with the Quick Lookup key below.
+    $name: Quick Lookup - modifiers
     $options:
       - ctrl_alt: Ctrl + Alt
       - ctrl_shift: Ctrl + Shift
@@ -112,255 +106,231 @@ A deeply customizable, native Direct2D desktop overlay and HUD for Windows, buil
       - win_alt: Win + Alt
       - ctrl_alt_shift: Ctrl + Alt + Shift
   - LookupKey: "Space"
-    $name: Quick Lookup key
-    $description: 'Type Space, or a single A-Z or 0-9 key (defaults to Space if blank/invalid).'
-  $name: 2. Hotkeys & Shortcuts
+    $name: Quick Lookup - key
+    $description: Space, or one letter or digit.
+  - HardwareMonitorHotkeyEnabled: true
+    $name: Hardware monitor on/off hotkey
+    $description: Turns all hardware monitoring on or off (also in the right-click menu). Off stops every CPU / GPU / RAM / FPS reading and hides the Hardware tab and stats strip.
+  - HardwareMonitorModifiers: ctrl_alt
+    $name: Hardware monitor - modifiers
+    $options:
+      - ctrl_alt: Ctrl + Alt
+      - ctrl_shift: Ctrl + Shift
+      - alt_shift: Alt + Shift
+      - win_alt: Win + Alt
+      - ctrl_alt_shift: Ctrl + Alt + Shift
+  - HardwareMonitorKey: "H"
+    $name: Hardware monitor - key
+    $description: One letter or digit (default H).
+  $name: 2. Hotkeys
 - Discord:
   - Enabled: true
-    $name: Enable Discord module
-    $description: Master switch for Discord Phoenix (phoenix.exe) and Discord Desktop integration.
+    $name: Discord integration
+    $description: Works with Discord Phoenix and the regular Discord app.
   - DashboardTab: true
-    $name: Discord tab in expanded scroll loop
-    $description: Add an interactive Discord card to the mouse-wheel scroll loop.
-  - VoiceAudioDetect: true
-    $name: Tier 1 - Voice & mic audio detection
-    $description: Detect active audio/microphone sessions for phoenix.exe / Discord.exe using Windows Core Audio (0 idle polling).
-  - AppVolumeControl: true
-    $name: Tier 1 - Per-app Discord volume slider & mute
-    $description: Control Discord output volume independently from games and music right inside the Discord card.
-  - QuickKeybinds: true
-    $name: Tier 1 - 1-click Mute & Deafen buttons
-    $description: Show Mute and Deafen buttons on the Discord card using your global Discord shortcuts below.
-  - MuteKeybind: "ctrl+shift+m"
-    $name: Tier 1 - Toggle Mute shortcut
-    $description: 'Keybind sent when clicking Mute (e.g. ctrl+shift+m, alt+m, f9).'
-  - DeafenKeybind: "ctrl+shift+d"
-    $name: Tier 1 - Toggle Deafen shortcut
-    $description: 'Keybind sent when clicking Deafen (e.g. ctrl+shift+d, alt+d, f10).'
-  - WindowTitlePeek: true
-    $name: Tier 1 - Window title unread & channel peek
-    $description: Read unread ping count "(N)" and active channel/DM from the Discord/Phoenix window title.
+    $name: Discord card
+    $description: Volume, Mute / Deafen and quick-send in the scroll loop.
+  - ActivityTab: true
+    $name: Recent messages tab
+    $description: Your latest DMs and mentions, shown while Discord is open.
+  - CollapsedPillInfo: true
+    $name: Discord badge on the collapsed island
+    $description: Unread count or voice status next to the clock.
   - NotificationHighlight: true
-    $name: Tier 1 - Notification Blurple highlight & click-to-focus
-    $description: Highlight Discord/Phoenix toast alerts in Blurple (#5865F2) and focus Discord when clicked.
-  - WebhookUrl: ""
-    $name: Tier 1 - Webhook URL (enables 1-click Send to Discord)
-    $description: Paste a private channel webhook URL to show 1-click "Send to Discord" buttons on Clipboard alerts, Quick Lookup results, File Tray, Achievements tab, and the Discord card. Leave blank to hide quick-send buttons.
-  - AutoWebhookMilestones: false
-    $name: Tier 1 - Auto-post rare/platinum achievements to Webhook
-    $description: Automatically post unlocked platinum or rare achievements to your configured Discord Webhook URL.
-  - AutoWebhookRarityThreshold: 10
-    $name: Tier 1 - Auto-post rarity threshold (%)
-    $description: Unlocks with rarity at or below this percentage (or platinum tier) will auto-post when enabled (0-100).
-  - RichPresenceClientId: ""
-    $name: Tier 2 - Rich Presence Application Client ID (optional)
-    $description: Enter a Discord Developer Portal Client ID to enable SET_ACTIVITY Rich Presence over local pipe (\\.\pipe\discord-ipc-0..9). Leave blank to disable Rich Presence.
-  - RichPresenceMedia: true
-    $name: Tier 2 - Broadcast media playback
-    $description: Share active SMTC track/player via Rich Presence when Client ID is set.
-  - RichPresenceTimer: true
-    $name: Tier 2 - Broadcast Focus Timer
-    $description: Share active Focus/Break timer via Rich Presence when Client ID is set.
-  - RichPresenceAchievements: true
-    $name: Tier 2 - Broadcast active game & achievements
-    $description: Share active game title and session achievement unlocks via Rich Presence when Client ID is set.
+    $name: Highlight Discord alerts
+    $description: Blurple alerts; clicking one opens Discord.
   - Tier3BridgeEnabled: false
-    $name: Tier 3 - Enable Sunbird bridge (localhost WebSocket/HTTP)
-    $description: Listen on 127.0.0.1 for live voice channel, speaking rings, incoming calls, and unread DM updates from the Sunbird plugin (0% CPU when idle).
-  - Tier3BridgePort: 6469
-    $name: Tier 3 - Sunbird bridge port
-    $description: Localhost port (1024-65535) shared with the Sunbird bridge plugin.
-  - Tier3VoiceChannelCard: true
-    $name: Tier 3 - Live voice channel & speaking indicators
-    $description: Show connected voice channel, members, active speaker rings, and 2-way Mute/Deafen/Leave controls when bridged.
-  - Tier3IncomingCalls: true
-    $name: Tier 3 - Incoming call pill (Accept / Decline)
-    $description: Pop a live Discord Call alert pill with Accept and Decline buttons when a call arrives via Sunbird.
+    $name: DM and mention alerts (Sunbird plugin)
+    $description: Needs the Live Alerts Bridge plugin in Discord Phoenix.
   - Tier3UnreadMentions: true
-    $name: Tier 3 - Live unread DM / ping preview
-    $description: Show unread ping count and latest message preview on the Discord card.
-  $name: 3. Discord (Phoenix & Desktop)
-- Modules:
-  - RealGameFps: true
-    $name: Real game FPS (Windows ETW DXGI/D3D9)
-    $description: Measure actual foreground game FPS using Windows ETW Present events (no RTSS/Afterburner, zero idle cost — only traces while Game Overlay or Hardware Monitor is visible). Requires Admin or Performance Log Users membership.
-  - GameOverlay: false
-    $name: Enable game overlay strip
-    $description: Replaces the collapsed clock with a live telemetry strip (FPS, CPU, GPU, RAM, Disk).
-  - GameOverlayCompact: false
-    $name: Game overlay - compact size
-    $description: Narrow strip size designed to sit cleanly in compact/taskbar areas.
-  - ShowMetricText: false
-    $name: Game overlay - show metric labels
-    $description: Show text labels (like "CPU") inside the game overlay bars.
-  - GameOverlayShowFps: true
-    $name: Game overlay - show FPS
-    $description: Include the frame rate chip in the game overlay strip.
-  - GameOverlayShowCpu: true
-    $name: Game overlay - show CPU
-    $description: Include CPU utilization in the game overlay strip.
-  - GameOverlayShowGpu: true
-    $name: Game overlay - show GPU
-    $description: Include GPU utilization in the game overlay strip.
-  - GameOverlayShowRam: true
-    $name: Game overlay - show RAM
-    $description: Include memory usage in the game overlay strip.
-  - GameOverlayShowDisk: true
-    $name: Game overlay - show disk
-    $description: Include disk usage in the game overlay strip.
-  - GameOverlayShowGameBadge: true
-    $name: Game overlay - show game cover badge
-    $description: Show a compact rounded game art badge at the start of the game overlay strip when cover art is provided.
-  - HardwareMonitorModule: true
-    $name: Hardware Monitor tab in scroll loop
-    $description: Add live CPU, GPU, RAM, FPS, Disk, and Network stats card to the scroll loop.
-  - NotificationRespectDnD: true
-    $name: Suppress alerts during Windows Do Not Disturb
-    $description: Suppresses Live Alerts notification popups (and achievement chimes) when Windows Do Not Disturb is active.
-  - AchievementAlertsEnabled: true
-    $name: Achievement alerts (Exoplanetes / Bridge)
-    $description: Show native achievement unlock and progress popups received from Exoplanetes or the localhost bridge.
-  - AchievementAlertDurationMs: 5500
-    $name: Achievement alert duration (ms)
-    $description: How long each achievement alert remains visible (1500 to 15000 ms).
-  - AchievementDashboardTab: true
-    $name: Achievements history tab in scroll loop
-    $description: Show a dedicated Achievements dashboard tab with recent session unlocks and 1-click Discord sharing.
-  - AchievementSoundEnabled: true
-    $name: Achievement unlock chime sound
-    $description: Play a subtle built-in chime (or custom .wav) when an achievement unlocks.
-  - AchievementSoundPath: ""
-    $name: Custom achievement sound (.wav, optional)
-    $description: Optional local path to a .wav file played on achievement unlock. Leave blank to use the built-in chime.
-  - AchievementCoverBackdrop: true
-    $name: Achievement cover art backdrop & accent tint
-    $description: Render a softly blurred backdrop and dynamic accent tint when coverPath is supplied with an achievement.
-  - DoNotDisturbIndicator: true
-    $name: Do Not Disturb status alert
-    $description: Shows an alert card when Windows Do Not Disturb is toggled.
-  - Clipboard: true
-    $name: Clipboard preview alerts
-    $description: Shows a quick preview of text or images you just copied.
-  - StatusCountdownProgress: false
-    $name: Status countdown progress bar
-    $description: Shows a countdown bar at the bottom of temporary status alert pills.
-  - Volume: true
-    $name: Volume slider flyout
-    $description: Shows a volume slider pill when adjusting system volume.
-  - Brightness: true
-    $name: Brightness slider flyout
-    $description: Shows a brightness slider pill when adjusting display brightness.
-  - Battery: true
-    $name: Battery alerts
-    $description: Shows low-battery and charging status alerts.
-  - BluetoothIndicator: true
-    $name: Bluetooth connect/disconnect alerts
-    $description: Shows device name and icon when a Bluetooth device connects or disconnects.
-  - BluetoothShowBattery: true
-    $name: Show Bluetooth battery level
-    $description: Reads battery percentage over BLE GATT when supported by the device.
-  - Progress: true
-    $name: Progress ring (copies/downloads)
-    $description: Shows a progress ring around the pill during supported file operations.
-  - CapsLock: true
-    $name: Caps Lock / Num Lock alerts
-    $description: Shows an indicator when Caps Lock or Num Lock state changes.
-  - TimerModule: true
-    $name: Focus Timer module
-    $description: Enables a focus/break timer startable from the right-click menu.
-  - Media: true
-    $name: Media player & controls
-    $description: Shows album art, song info, visualizer, and playback controls when media is active.
-  - MediaAutoExpand: false
-    $name: Auto-expand on track change
-    $description: Expand briefly when a new track starts playing.
-  - MediaExpandBlocklist: ""
-    $name: Media auto-expand blocklist
-    $description: 'Comma-separated app or site names that never auto-expand on track change (e.g. chrome, youtube).'
-  - MediaPillClock: false
-    $name: Show clock in collapsed media pill
-    $description: Show current time beside album art in the collapsed media pill.
-  - MediaTabLyrics: false
-    $name: Immersive lyrics inside media tab
-    $description: Adds an inline lyrics toggle button to the media player controls.
-  - Lyrics: false
-    $name: Synced Lyrics tab (LRCLIB)
-    $description: Fetches synced lyrics from LRCLIB and adds a Lyrics tab while media is active.
-  - LyricsVisualizer: true
-    $name: Show visualizer in Lyrics tab
-    $description: Shows a live audio waveform in the Lyrics tab while playing.
-  - KaraokeLyrics: true
-    $name: Karaoke-style progressive wipe
-    $description: Highlights active lyric lines progressively in sync with playback.
-  - KaraokeLetterGlow: true
-    $name: Karaoke letter glow
-    $description: Softly illuminates letters near the active karaoke wipe edge.
-  - LyricsNeighborLinesVisible: false
-    $name: Bright neighboring lyric lines
-    $description: Make surrounding lyric lines clearly legible instead of faint.
-  - LyricsOffsetMs: 0
-    $name: Lyrics sync offset - speakers / wired (ms)
-    $description: "Timing offset in ms (-3000 to 3000; positive = earlier, negative = later)."
-  - LyricsOffsetBluetoothMs: 0
-    $name: Lyrics sync offset - Bluetooth (ms)
-    $description: "Timing offset in ms (-3000 to 3000) used automatically on Bluetooth audio output."
-  - LyricsCacheMaxMB: '25'
-    $name: Lyrics disk cache limit
-    $description: Local disk cache size for fetched lyrics. Choose Off to disable all lyrics disk reads/writes.
+    $name: Show message previews
+    $description: Pop new DMs and mentions from the plugin with a preview.
+  - AttachmentPreviews: dm
+    $name: Image previews
+    $description: Small thumbnails for images and videos in DM and mention alerts. Spoilers are never loaded.
     $options:
-      - '0': Off (disable disk cache)
+      - 'off': Off
+      - dm: DMs only
+      - all: Everywhere
+  - Tier3BridgePort: 6469
+    $name: Plugin port
+    $description: Leave at 6469 unless you changed it in the plugin.
+  - QuickKeybinds: true
+    $name: Mute and Deafen buttons
+    $description: Shown while you're in a call. They press Discord's shortcuts below.
+  - MuteKeybind: "ctrl+shift+m"
+    $name: Mute shortcut
+    $description: Must match Discord's Toggle Mute keybind (default ctrl+shift+m).
+  - DeafenKeybind: "ctrl+shift+d"
+    $name: Deafen shortcut
+    $description: Must match Discord's Toggle Deafen keybind (default ctrl+shift+d).
+  - VoiceAudioDetect: true
+    $name: Detect calls from audio
+    $description: Notices when Discord uses your mic or speakers.
+  - AppVolumeControl: true
+    $name: Discord volume slider
+    $description: Change Discord's volume without touching games or music.
+  - WindowTitlePeek: true
+    $name: Read unread count from the window title
+  - WebhookUrl: ""
+    $name: Webhook URL for Send to Discord
+    $description: A channel webhook URL adds Send buttons to clipboard, lookup, file tray and achievements. Blank hides them.
+  - AutoWebhookMilestones: false
+    $name: Auto-post rare achievements to the webhook
+  - AutoWebhookRarityThreshold: 10
+    $name: Rare means at or below (%)
+    $description: Platinum trophies always count (0-100).
+  - RichPresenceClientId: ""
+    $name: Rich Presence app ID
+    $description: Optional Discord Developer Portal Client ID. Blank turns Rich Presence off.
+  - RichPresenceMedia: true
+    $name: Rich Presence - share what's playing
+  - RichPresenceTimer: true
+    $name: Rich Presence - share the focus timer
+  - RichPresenceAchievements: true
+    $name: Rich Presence - share game and achievements
+  $name: 3. Discord
+- Modules:
+  - NotificationRespectDnD: true
+    $name: Alerts - stay quiet during Do Not Disturb
+  - DoNotDisturbIndicator: true
+    $name: Alerts - Do Not Disturb on / off
+  - Clipboard: true
+    $name: Alerts - clipboard preview
+  - Volume: true
+    $name: Alerts - volume slider
+  - Brightness: true
+    $name: Alerts - brightness slider
+  - Battery: true
+    $name: Alerts - battery low / charging
+  - BluetoothIndicator: true
+    $name: Alerts - Bluetooth connect / disconnect
+  - BluetoothShowBattery: true
+    $name: Alerts - Bluetooth battery level
+  - CapsLock: true
+    $name: Alerts - Caps Lock / Num Lock
+  - Progress: true
+    $name: Alerts - copy / download progress ring
+  - StatusCountdownProgress: false
+    $name: Alerts - countdown bar on short alerts
+  - Media: true
+    $name: Media - player and controls
+  - MediaAutoExpand: false
+    $name: Media - expand on track change
+  - MediaExpandBlocklist: ""
+    $name: Media - never auto-expand for
+    $description: Comma-separated apps or sites, e.g. chrome, youtube.
+  - MediaPillClock: false
+    $name: Media - clock in the collapsed pill
+  - MediaTabLyrics: false
+    $name: Media - lyrics button in the player
+  - Lyrics: false
+    $name: Lyrics - synced lyrics tab
+    $description: Lyrics from LRCLIB while music plays.
+  - LyricsVisualizer: true
+    $name: Lyrics - visualizer
+  - KaraokeLyrics: true
+    $name: Lyrics - karaoke wipe
+  - KaraokeLetterGlow: true
+    $name: Lyrics - letter glow
+  - LyricsNeighborLinesVisible: false
+    $name: Lyrics - brighter surrounding lines
+  - LyricsOffsetMs: 0
+    $name: Lyrics - timing offset (ms)
+    $description: "-3000 to 3000. Positive shows lines earlier."
+  - LyricsOffsetBluetoothMs: 0
+    $name: Lyrics - timing offset on Bluetooth (ms)
+    $description: Used instead of the one above on Bluetooth audio.
+  - LyricsCacheMaxMB: '25'
+    $name: Lyrics - disk cache
+    $options:
+      - '0': Off
       - '10': 10 MB
       - '25': 25 MB (default)
       - '100': 100 MB
+  - AchievementAlertsEnabled: true
+    $name: Achievements - unlock alerts
+    $description: From Exoplanetes or the local bridge.
+  - AchievementAlertsOnlyInGames: true
+    $name: Achievements - only pop while a game is in front
+    $description: A game is a store-library or emulator exe, a window named after the game, or a full-screen app. Skipped unlocks still go to the Achievements tab.
+  - AchievementGameProcesses: ""
+    $name: Achievements - extra game exes
+    $description: Comma-separated exes that always count as games, e.g. astralchain.exe, fritchii.exe.
+  - AchievementAlertDurationMs: 5500
+    $name: Achievements - alert length (ms)
+    $description: 1500 to 15000.
+  - AchievementSoundEnabled: true
+    $name: Achievements - chime
+  - AchievementSoundPath: ""
+    $name: Achievements - custom chime (.wav)
+    $description: Blank uses the built-in chime.
+  - AchievementCoverBackdrop: true
+    $name: Achievements - cover art backdrop
+  - AchievementDashboardTab: true
+    $name: Achievements - history tab
+  - HardwareMonitorModule: true
+    $name: Hardware - monitor tab
+    $description: CPU, GPU, RAM, FPS, disk and network.
+  - RealGameFps: true
+    $name: Hardware - real game FPS
+    $description: Needs Performance Log Users. Right-click the island > Enable real game FPS, then sign out and in.
+  - GameOverlay: false
+    $name: Game overlay - replace the clock with a stats strip
+  - GameOverlayCompact: false
+    $name: Game overlay - compact
+  - ShowMetricText: false
+    $name: Game overlay - text labels
+  - GameOverlayShowFps: true
+    $name: Game overlay - FPS
+  - GameOverlayShowCpu: true
+    $name: Game overlay - CPU
+  - GameOverlayShowGpu: true
+    $name: Game overlay - GPU
+  - GameOverlayShowRam: true
+    $name: Game overlay - RAM
+  - GameOverlayShowDisk: true
+    $name: Game overlay - disk
+  - GameOverlayShowGameBadge: true
+    $name: Game overlay - game cover badge
   - Weather: true
-    $name: Weather widget & tab
-    $description: Show weather next to the idle clock and include a Weather dashboard tab.
+    $name: Weather - widget and tab
   - WeatherCity: ""
-    $name: Weather city (optional)
-    $description: Enter a city name (e.g. London). Leave blank for automatic IP geolocation.
+    $name: Weather - city
+    $description: Blank finds your location automatically.
   - WeatherFahrenheit: false
-    $name: Use Fahrenheit
-    $description: Display weather temperature and wind speed in imperial units.
-  - QuickLookup: false
-    $name: Quick Lookup (hotkey)
-    $description: Open an inline Wiktionary/Wikipedia lookup box via hotkey. Searches are only sent when submitted.
-  - FileTrayModule: false
-    $name: File Tray shelf
-    $description: Drag files or snippets onto the overlay to park quick-open/drag-out references.
-  - FileTrayMaxItems: 10
-    $name: File Tray capacity
-    $description: 1 to 25 items before the oldest drops off.
-  - FileTrayPersist: true
-    $name: Save File Tray list to disk
-    $description: Remember File Tray paths/snippets across restarts (stores references only).
+    $name: Weather - Fahrenheit
   - ClockFormat: system
-    $name: Clock format
-    $description: Choose 12-hour, 24-hour, or follow Windows locale.
+    $name: Clock - format
     $options:
-      - system: Follow Windows locale
+      - system: Follow Windows
       - 12h: 12-hour (3:07 PM)
       - 24h: 24-hour (15:07)
   - ShowSeconds: false
-    $name: Show seconds on clock
-    $description: Display seconds in the clock strip/card (redraws every second while visible).
+    $name: Clock - show seconds
   - DateFormat: ""
-    $name: Custom date format
-    $description: 'Leave empty to follow Windows locale, or use yyyy/MM/dd/MMM/MMMM/ddd patterns.'
+    $name: Clock - date format
+    $description: Blank follows Windows. Patterns like ddd d MMM or yyyy-MM-dd.
   - DateFirst: false
-    $name: Show date above time
-    $description: Place the date above the time in the expanded clock dashboard.
-  - FirstDayOfWeek: auto
-    $name: Calendar first day of week
-    $description: Controls starting column in the Calendar tab.
-    $options:
-      - auto: Auto (Follow Windows)
-      - monday: Monday
-      - sunday: Sunday
+    $name: Clock - date above time
+  - TimerModule: true
+    $name: Tools - focus timer
+    $description: Start it from the right-click menu.
+  - QuickLookup: false
+    $name: Tools - Quick Lookup
+    $description: Wiktionary / Wikipedia lookup on a hotkey. Only searches what you submit.
+  - FileTrayModule: false
+    $name: Tools - file tray
+    $description: Drop files or text on the island to keep them handy.
+  - FileTrayMaxItems: 10
+    $name: Tools - file tray size
+    $description: 1 to 25 items.
+  - FileTrayPersist: true
+    $name: Tools - keep the file tray after restart
   - Language: auto
-    $name: UI language
-    $description: Language for overlay labels.
+    $name: Language
     $options:
-      - auto: Auto (Follow Windows)
+      - auto: Follow Windows
       - en: English
       - fr: Français (French)
       - es: Español (Spanish)
@@ -373,56 +343,47 @@ A deeply customizable, native Direct2D desktop overlay and HUD for Windows, buil
       - zh: 简体中文 (Simplified Chinese)
       - ja: 日本語 (Japanese)
       - ko: 한국어 (Korean)
-  $name: 4. Alerts, FPS & Modules
+  $name: 4. Features and alerts
 - Indicators:
   - PrivacyDots: true
-    $name: Show mic & camera privacy dots
-    $description: Master toggle for active microphone and webcam indicator dots.
+    $name: Mic and camera dots
   - PrivacyDotsMic: true
     $name: Microphone dot
-    $description: Show indicator dot when microphone capture is active.
   - PrivacyDotsMicHex: "#FF9500"
     $name: Microphone dot color
-    $description: Hex color for the microphone indicator dot.
   - PrivacyDotsCam: true
     $name: Camera dot
-    $description: Show indicator dot when webcam capture is active.
   - PrivacyDotsCamHex: "#34C759"
     $name: Camera dot color
-    $description: Hex color for the camera indicator dot.
-  $name: 5. Privacy Indicators
+  $name: 5. Privacy dots
 - Appearance:
   - Position: top-center
-    $name: Screen position
-    $description: Where the overlay sits on the monitor.
+    $name: Position on screen
     $options:
-      - top-center: Top Center
-      - top-left: Top Left
-      - top-right: Top Right
-      - bottom-center: Bottom Center
-      - bottom-left: Bottom Left
-      - bottom-right: Bottom Right
+      - top-center: Top center
+      - top-left: Top left
+      - top-right: Top right
+      - bottom-center: Bottom center
+      - bottom-left: Bottom left
+      - bottom-right: Bottom right
   - TargetMonitor: primary
-    $name: Target monitor
-    $description: Display to anchor on, or Follow Mouse for multi-monitor setups.
+    $name: Monitor
     $options:
-      - 'primary': Primary Monitor
+      - 'primary': Primary
       - '1': Display 1
       - '2': Display 2
       - '3': Display 3
       - '4': Display 4
       - '5': Display 5
-      - 'follow': Follow Mouse (Active Monitor)
+      - 'follow': Follow the mouse
   - ShapeStyle: default
-    $name: Overlay shape
-    $description: Pill, Windows 11 flyout, or top-edge flush macOS notch.
+    $name: Shape
     $options:
-      - default: Default (Pill)
-      - w11: Windows 11 (Rounded Box)
-      - notch: macOS Notch (Top Edge Flush)
+      - default: Pill
+      - w11: Windows 11 box
+      - notch: Notch (flush with the top edge)
   - SizeScale: '1.0'
-    $name: Size scale
-    $description: Scale overall overlay dimensions.
+    $name: Size
     $options:
       - '0.8': 0.8x
       - '1.0': 1.0x
@@ -432,125 +393,102 @@ A deeply customizable, native Direct2D desktop overlay and HUD for Windows, buil
       - '2.0': 2.0x
       - '2.5': 2.5x
   - AutoDpiScale: true
-    $name: Auto DPI scaling
-    $description: Scale automatically to match display DPI (recommended for HiDPI/4K).
+    $name: Scale with display DPI
   - OffsetX: 0
-    $name: Offset X (px)
-    $description: Horizontal offset in pixels.
+    $name: Nudge left / right (px)
   - OffsetY: 0
-    $name: Offset Y (px)
-    $description: Vertical offset in pixels (also collapsed offset when Separate Expanded Offset Y is enabled).
+    $name: Nudge up / down (px)
   - SeparateExpandedOffsetY: false
-    $name: Separate Offset Y when expanded
-    $description: Use a distinct vertical offset while expanded.
+    $name: Different up / down nudge when expanded
   - OffsetYExpanded: 0
-    $name: Offset Y expanded (px)
-    $description: Vertical offset while expanded (requires Separate Offset Y when expanded).
+    $name: Up / down nudge when expanded (px)
   - ProgressStyle: slim
-    $name: Media scrubber style
-    $description: Style of the track progress bar in the expanded media player.
+    $name: Media progress bar
     $options:
       - slim: Slim
       - wavy: Wavy
       - squiggle: Squiggle
-      - bar: Thick Bar
+      - bar: Thick bar
   - SpectrumStyle: bars
-    $name: Audio spectrum style
-    $description: Style of the live audio visualizer beside album art.
+    $name: Visualizer
     $options:
-      - bars: Classic Bars
-      - led: Peak Matrix
-      - plasma: Plasma Thread
-      - orb: Pulse Orb
-  $name: 6. Position, Shape & Scale
+      - bars: Bars
+      - led: Peak matrix
+      - plasma: Plasma thread
+      - orb: Pulse orb
+  $name: 6. Position and size
 - Themes:
   - ThemePreset: obsidian
-    $name: Theme preset
-    $description: Choose a built-in palette or Custom to use hex colors below.
+    $name: Theme
+    $description: Custom uses the colors at the bottom of this section.
     $options:
-      - obsidian: Obsidian (True Black)
-      - graphite: Graphite (Win11 Dark)
-      - slate: Slate (Cool Blue-Grey)
+      - obsidian: Obsidian (true black)
+      - graphite: Graphite (Windows 11 dark)
+      - slate: Slate
       - nord: Nord
       - evergreen: Evergreen
       - espresso: Espresso
       - plum: Plum
-      - porcelain: Porcelain (Light)
-      - custom: Custom Colors (Use Hex Below)
+      - porcelain: Porcelain (light)
+      - custom: Custom colors
   - PillOpacity: 96
-    $name: Overlay opacity
-    $description: 35 to 100.
+    $name: Opacity (35-100)
   - BackdropMaterial: none
-    $name: Windows backdrop blur
-    $description: Apply DWM Blur or Acrylic behind the overlay (requires Windows Transparency effects enabled).
+    $name: Background blur
+    $description: Needs Windows transparency effects turned on.
     $options:
-      - none: Off (solid background)
+      - none: Off
       - blur: Blur
-      - acrylic: Acrylic (frosted)
+      - acrylic: Acrylic
   - BackdropFillOpacity: 45
-    $name: Backdrop fill opacity
-    $description: 0 to 100. Overlay fill opacity when Blur/Acrylic backdrop is enabled.
+    $name: Blur - fill opacity (0-100)
   - BackdropTint: 55
-    $name: Acrylic tint strength
-    $description: 0 to 100. Tint intensity for Blur/Acrylic backdrop.
+    $name: Blur - tint strength (0-100)
   - TintIntensity: 72
-    $name: Background tint intensity
-    $description: 0 to 100. Background darkness behind cards.
+    $name: Card background darkness (0-100)
   - MaterialDepth: true
-    $name: Surface depth shading
-    $description: Subtle vertical shading and accent bloom over flat cards.
+    $name: Depth shading
   - DropShadow: true
     $name: Drop shadow
-    $description: Soft elevation shadow beneath the overlay.
   - AccentBloom: 100
-    $name: Accent bloom intensity
-    $description: 0 to 200. Top accent wash strength.
+    $name: Accent glow (0-200)
+  - ClockAccentGlow: true
+    $name: Glow behind the clock
   - TextScale: 100
-    $name: Text size (%)
-    $description: 70 to 160. Scale typography independently from Size scale.
+    $name: Text size (70-160%)
   - FontFamily: ""
-    $name: Font family
-    $description: Custom font family (e.g. Segoe UI, Consolas). Leave blank for system default.
+    $name: Font
+    $description: e.g. Segoe UI. Blank uses the system font.
   - AccentColorMode: auto
-    $name: Accent color source
-    $description: How accent color is selected.
+    $name: Accent color
     $options:
-      - auto: Auto (from album art)
-      - system: Windows System Accent
+      - auto: From album art
+      - system: Windows accent
       - custom: Custom hex
   - CustomAccentHex: "#4cc9f0"
-    $name: Custom accent hex
-    $description: Hex color used when Accent color source is Custom.
-  - ClockAccentGlow: true
-    $name: Clock background glow
-    $description: Soft accent glow behind the expanded clock display.
+    $name: Custom accent color
   - ContourBorderMode: default
-    $name: Outer border style
-    $description: Default theme border, Auto album-art accent, or Borderless.
+    $name: Border
     $options:
-      - default: Default
-      - auto: Auto (from album art)
-      - borderless: Borderless
+      - default: Theme default
+      - auto: From album art
+      - borderless: None
   - ContourBorderHex: "#1E1E22"
-    $name: Border hex color
-    $description: Custom border color (overrides Theme preset when changed from default).
+    $name: Custom - border color
   - PillBgColor: "#08080A"
-    $name: Background hex color
-    $description: Custom background color; supports 8-digit #RRGGBBAA translucency.
+    $name: Custom - background color
+    $description: '#RRGGBBAA for see-through.'
   - TextPrimaryColor: "#FFFFFF"
-    $name: Primary text color
-    $description: Main title and value text color.
+    $name: Custom - main text color
   - TextSecondaryColor: "#9B9BA5"
-    $name: Secondary text color
-    $description: Artist and muted label text color.
-  $name: 7. Themes, Backdrop & Colors
+    $name: Custom - secondary text color
+  $name: 7. Theme and colors
 - Animations:
   - TargetFPS: auto
-    $name: Refresh rate / FPS
-    $description: Animation frame pacing (Auto matches your monitor refresh rate).
+    $name: Frame rate
     $options:
-      - auto: Auto (Match Monitor Refresh Rate)
-      - '60': 60 FPS (Eco / Standard)
+      - auto: Match monitor
+      - '60': 60 FPS
       - '90': 90 FPS
       - '120': 120 FPS
       - '144': 144 FPS
@@ -559,30 +497,26 @@ A deeply customizable, native Direct2D desktop overlay and HUD for Windows, buil
       - '360': 360 FPS
       - '500': 500 FPS
   - AnimationStyle: default
-    $name: Spring bounciness
-    $description: Spring physics profile for resizing and state changes.
+    $name: Bounce
     $options:
-      - smooth: Smooth (No bounce)
+      - smooth: None
       - default: Default
       - bouncy: Bouncy
       - snappy: Snappy
   - AnimationSpeed: normal
-    $name: Animation speed
-    $description: Overall speed multiplier for animations.
+    $name: Speed
     $options:
-      - very-slow: Very Slow (0.5x)
-      - slow: Slow (0.75x)
-      - normal: Normal (1.0x)
-      - fast: Fast (1.35x)
-      - very-fast: Very Fast (1.65x)
-      - ultra-fast: Ultra Fast (2.0x)
+      - very-slow: 0.5x
+      - slow: 0.75x
+      - normal: 1x
+      - fast: 1.35x
+      - very-fast: 1.65x
+      - ultra-fast: 2x
   - ExpandedMediaTransitions: false
-    $name: Media track transitions
-    $description: Animate text slides and cover flips on track changes.
+    $name: Animate track changes
   - PillCoverSpin: false
-    $name: Collapsed cover spin
-    $description: Spin mini album art in the collapsed pill when tracks change.
-  $name: 8. Animations & Frame Rate
+    $name: Spin the mini cover on track change
+  $name: 8. Animation
 */
 // ==/WindhawkModSettings==
 
@@ -693,6 +627,7 @@ constexpr UINT WM_APP_APPLY_HOTKEY = WM_APP + 0x447;
 constexpr UINT WM_APP_APPLY_BACKDROP = WM_APP + 0x448;
 constexpr int ID_HIDE_SHOW_HOTKEY = 1;
 constexpr int ID_LOOKUP_HOTKEY = 2;
+constexpr int ID_HW_MONITOR_HOTKEY = 3;
 constexpr ULONG_PTR kLiveAlertsCopyDataMagic = 0x4C414556;  // 'LAEV'
 constexpr float kRenderPadX = 28.0f;
 constexpr float kRenderPadY = 22.0f;
@@ -889,6 +824,10 @@ namespace IdleStripLayout {
     // the text slide under it. Previously this was stolen from the text box while
     // the pill stayed 96px, so the clock just re-centred into a narrower slot.
     constexpr float kPrivacyReserve = 18.0f;
+
+    // Discord badge slot (glyph box + gap before its text).
+    constexpr float kDiscordGlyphBox = 15.0f;
+    constexpr float kDiscordTextGap = 4.0f;
 
     constexpr float kHeight = 36.0f;
 
@@ -1268,6 +1207,11 @@ struct Settings {
     bool quickLookup = false;
     UINT lookupModifiers = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
     UINT lookupVk = VK_SPACE;
+
+    // Hardware monitor hotkey: toggles the live telemetry strip in the pill.
+    bool hwMonitorHotkeyEnabled = true;
+    UINT hwMonitorModifiers = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
+    UINT hwMonitorVk = 'H';
     bool bluetoothIndicator = true;
     bool bluetoothShowBattery = true;
     D2D1_COLOR_F privacyDotsMicHex = D2D1::ColorF(1.0f, 0.584f, 0.0f, 1.0f); // #FF9500
@@ -1317,6 +1261,8 @@ struct Settings {
     bool doNotDisturbIndicator = true;
     bool notificationRespectDnD = true;
     bool achievementAlertsEnabled = true;
+    bool achievementOnlyInGames = true;
+    std::vector<std::wstring> achievementGameProcesses;  // lowercase exe names
     int achievementAlertDurationMs = 5500;
     bool achievementDashboardTab = true;
     bool achievementSoundEnabled = true;
@@ -1339,7 +1285,6 @@ struct Settings {
     std::wstring dateFormat;        // empty = locale default
     bool mediaPillClock = false;    // show the clock inside the collapsed media pill
     bool dateFirst = false;
-    int firstDayOfWeek = -1;        // 0 = Sunday .. 6 = Saturday, -1 = follow Windows
 
     // ── Localization (#35) ───────────────────────────────────────────────────
     std::wstring language = L"auto";
@@ -1372,6 +1317,8 @@ struct Settings {
     // ── Discord integration (Phoenix via Sunbird & Desktop) ──────────────────
     bool discordEnabled = true;
     bool discordDashboardTab = true;
+    bool discordActivityTab = true;
+    bool discordCollapsedInfo = true;
     bool discordVoiceAudioDetect = true;
     bool discordAppVolumeControl = true;
     bool discordQuickKeybinds = true;
@@ -1393,6 +1340,7 @@ struct Settings {
     bool discordTier3VoiceChannelCard = true;
     bool discordTier3IncomingCalls = true;
     bool discordTier3UnreadMentions = true;
+    int discordAttachmentPreviews = 1;  // 0 off, 1 DMs only, 2 everywhere
 };
 
 struct BitmapPixels {
@@ -1483,9 +1431,15 @@ struct NotificationSnapshot {
     bool isDiscord = false;
     std::wstring app;
     std::wstring title;
+    std::wstring header;  // first toast text line before title/body are joined (Discord: author)
     std::wstring body;
     PixelsRef icon;
     double expiresAt = 0.0;
+    // Discord attachment shown on the right of the alert (see DiscordAttachment).
+    int attachKind = 0;          // 0 none, 1 image, 2 video, 3 other file
+    bool attachSpoiler = false;
+    PixelsRef attachThumb;       // filled in later by the download thread
+    uint64_t attachToken = 0;
 };
 
 enum class AchievementTier {
@@ -1630,6 +1584,29 @@ struct DiscordMemberInfo {
     bool deafened = false;
 };
 
+// One recent Discord message (from a Windows toast or the Sunbird bridge),
+// shown on the Discord activity tab. Newest first, capped at kMaxDiscordRecent.
+// First attachment of a Discord message, from the Sunbird plugin. Only a small
+// server-resized copy is ever downloaded (see FetchDiscordAttachmentThumbAsync).
+struct DiscordAttachment {
+    int kind = 0;            // 0 none, 1 image, 2 video, 3 other file
+    std::wstring name;
+    double size = 0.0;       // bytes
+    bool spoiler = false;    // never downloaded
+    std::string url;         // resized proxy URL; empty when not to be fetched
+    uint64_t token = 0;      // ties the finished download back to its entries
+};
+
+struct DiscordRecentMessage {
+    std::wstring author;
+    std::wstring channel;
+    std::wstring preview;
+    double at = 0.0;  // NowSeconds()
+    DiscordAttachment attach;
+    PixelsRef thumb;  // freed in deep sleep and when the entry drops off the list
+};
+constexpr size_t kMaxDiscordRecent = 8;
+
 struct DiscordSnapshot {
     bool running = false;
     bool isPhoenix = false;
@@ -1650,6 +1627,12 @@ struct DiscordSnapshot {
     bool selfDeaf = false;
     std::vector<DiscordMemberInfo> members;
 
+    // Mute/Deafen as last toggled from the island (Sunbird can't report the
+    // real state). Cleared once Discord has had no voice audio for a while.
+    bool localMute = false;
+    bool localDeaf = false;
+    double voiceGoneSince = 0.0;
+
     bool incomingCall = false;
     std::wstring callCaller;
     std::wstring callChannelId;
@@ -1661,7 +1644,105 @@ struct DiscordSnapshot {
 
     std::wstring statusNotice;      // short ephemeral confirmation e.g. "Sent to Discord"
     double statusNoticeExpiresAt = 0.0;
+
+    // Recent messages for the Discord activity tab, plus the last alert the
+    // Sunbird bridge raised so the matching Windows toast is not shown twice.
+    std::vector<DiscordRecentMessage> recent;
+    double lastBridgeAlertAt = 0.0;
+    std::wstring lastBridgeAlertAuthor;
 };
+
+// Mute/Deafen buttons: only while Discord is in a call (it holds the mic), or
+// always when voice detection is off and there's no way to tell.
+bool DiscordVoiceControlsAvailable(const Settings& settings, const DiscordSnapshot& d) {
+    if (!settings.discordQuickKeybinds || !d.running) return false;
+    return !settings.discordVoiceAudioDetect || d.micSessionActive || d.localMute || d.localDeaf;
+}
+
+// Adds a message to the recent list (caller holds g_stateMutex). Drops an exact
+// repeat seen in the last 15s, because the same message can arrive both as a
+// Windows toast and through the Sunbird bridge.
+// Multi-line Discord messages drawn into one-line boxes showed only one of their
+// lines (often the middle one). Joins the lines with " · " instead.
+std::wstring FlattenMessageLines(const std::wstring& s) {
+    std::wstring out;
+    out.reserve(s.size());
+    bool pendingBreak = false;
+    for (wchar_t ch : s) {
+        if (ch == L'\r' || ch == L'\n') {
+            if (!out.empty()) pendingBreak = true;
+            continue;
+        }
+        if (pendingBreak) {
+            while (!out.empty() && (out.back() == L' ' || out.back() == L'\t')) out.pop_back();
+            out += L" · ";
+            pendingBreak = false;
+            if (ch == L' ' || ch == L'\t') continue;
+        }
+        out.push_back(ch);
+    }
+    while (!out.empty() && (out.back() == L' ' || out.back() == L'\t')) out.pop_back();
+    return out;
+}
+
+// How long a Discord alert stays up: longer messages get longer, up to 14 s.
+double DiscordAlertSeconds(const std::wstring& text) {
+    return std::clamp(5.0 + static_cast<double>(text.size()) * 0.05, 6.0, 14.0);
+}
+
+constexpr size_t kDiscordPreviewMax = 320;
+
+void PushDiscordRecent(DiscordSnapshot& d, std::wstring author, std::wstring channel,
+                       std::wstring preview, double now,
+                       const DiscordAttachment* attach = nullptr) {
+    preview = FlattenMessageLines(preview);
+    if (author.empty() && preview.empty()) return;
+    if (preview.size() > kDiscordPreviewMax) {
+        preview.resize(kDiscordPreviewMax);
+        preview += L"...";
+    }
+    // The same message often arrives twice (Windows toast + Sunbird plugin),
+    // sometimes with one copy shorter. Keep one entry, with the longer text.
+    for (DiscordRecentMessage& r : d.recent) {
+        if (now - r.at >= 15.0) continue;
+        if (!(r.author == author || r.author.empty() || author.empty())) continue;
+        const bool same = r.preview == preview;
+        const bool rHasNew = !preview.empty() && r.preview.find(preview) != std::wstring::npos;
+        const bool newHasR = !r.preview.empty() && preview.find(r.preview) != std::wstring::npos;
+        if (same || rHasNew || newHasR) {
+            if (newHasR && !same) r.preview = preview;
+            if (r.author.empty()) r.author = author;
+            if (r.channel.empty()) r.channel = channel;
+            if (attach && attach->kind != 0 && r.attach.kind == 0) r.attach = *attach;
+            return;
+        }
+    }
+    DiscordRecentMessage m;
+    m.author = std::move(author);
+    m.channel = std::move(channel);
+    m.preview = std::move(preview);
+    m.at = now;
+    if (attach) m.attach = *attach;
+    d.recent.insert(d.recent.begin(), std::move(m));
+    if (d.recent.size() > kMaxDiscordRecent) {
+        d.recent.resize(kMaxDiscordRecent);
+    }
+}
+
+// Short text next to the Discord badge in the collapsed pill. Empty = badge only.
+std::wstring DiscordPillLabel(const DiscordSnapshot& d) {
+    if (d.tier3Connected && d.voiceConnected) {
+        return d.members.empty() ? std::wstring(L"Voice")
+                                 : (std::to_wstring(d.members.size()) + L" in voice");
+    }
+    if (d.unreadCount > 0) {
+        return d.unreadCount > 99 ? std::wstring(L"99+") : std::to_wstring(d.unreadCount);
+    }
+    if (d.micSessionActive) {
+        return L"Voice";
+    }
+    return std::wstring();
+}
 
 struct Activity {
     IslandKind kind = IslandKind::Idle;
@@ -1927,6 +2008,9 @@ std::atomic<int> g_idleTab = 0;
 // True while a media pill exists, i.e. while the Lyrics tab can be shown.
 // Set by the render loop; read by ActiveTabCount().
 std::atomic<bool> g_lyricsTabAvailable{false};
+// True while Discord is running; the Discord activity tab only exists then.
+// Set by the Discord thread; read by ActiveTabCount().
+std::atomic<bool> g_discordActivityAvailable{false};
 
 // Lyrics sync offset. Written rarely (settings load, right-click nudge, default-output
 // change) and only read by draw code, so no locks are needed.
@@ -1999,6 +2083,13 @@ std::atomic<bool> g_isDnDActive = false;
 void* g_wnfDndSubscription = nullptr;
 
 std::atomic<bool> g_gameOverlayPinned{false};
+// Set by the hardware monitor hotkey to hide the strip even when the
+// "Enable game overlay strip" setting is on. Persisted like g_gameOverlayPinned.
+std::atomic<bool> g_gameOverlayHotkeyOff{false};
+// Hardware monitor master switch (hotkey / right-click menu), persisted as
+// "HwMonitorOff". Off = no CPU/RAM/disk/GPU/network/FPS sampling at all, no
+// Hardware tab and no game overlay strip.
+std::atomic<bool> g_hwMonitorOff{false};
 std::atomic<bool> g_pinnedExpanded{false};
 std::atomic<int> g_pillOpacityOverride{-1};
 
@@ -2158,13 +2249,29 @@ std::wstring FormatWithName(const wchar_t* format, const std::wstring& name) {
 // renderer, the scroll handler and the hit tests can all share this. That
 // arithmetic used to be copy-pasted in seven places, which is exactly how they
 // drifted out of sync.
+bool DiscordActivityTabShown(const Settings& settings) {
+    return settings.discordEnabled && settings.discordDashboardTab && settings.discordActivityTab &&
+           g_discordActivityAvailable.load(std::memory_order_relaxed);
+}
+
+// Set while a game session is active (Exoplanetes "game start", or an unlock
+// while a game is in front) and until shortly after the game closes. The
+// Achievements tab only exists during a session; history is kept regardless.
+std::atomic<bool> g_achievementSessionActive{false};
+
+bool AchievementTabShown(const Settings& settings) {
+    return settings.achievementAlertsEnabled && settings.achievementDashboardTab &&
+           g_achievementSessionActive.load(std::memory_order_relaxed);
+}
+
 int ActiveTabCount(const Settings& settings) {
-    int count = 2;  // primary (media or clock) + calendar
+    int count = 1;  // primary (media or clock). The separate Calendar tab was removed.
     if (settings.weather) ++count;
     if (settings.hardwareMonitorModule) ++count;
     if (settings.fileTrayModule) ++count;
     if (settings.discordEnabled && settings.discordDashboardTab) ++count;
-    if (settings.achievementAlertsEnabled && settings.achievementDashboardTab) ++count;
+    if (DiscordActivityTabShown(settings)) ++count;
+    if (AchievementTabShown(settings)) ++count;
     if (settings.lyrics && g_lyricsTabAvailable.load(std::memory_order_relaxed)) ++count;
     return count;
 }
@@ -2175,13 +2282,13 @@ int NormalizedTabIndex(const Settings& settings) {
     return ((raw % total) + total) % total;
 }
 
-// Tab order is always: primary, calendar, weather?, hardware?, file tray?, discord?, achievements?
+// Tab order is always: primary, weather?, hardware?, file tray?, discord?, discord activity?, achievements?
 // The expensive GPU / network counters are only sampled while the hardware card
 // is actually on screen, so that check needs the card's real index rather than
 // assuming it is the last tab -- which stopped being true once the File Tray
 // was added after it.
 // With "Pin lyrics as first tab" on (and a Lyrics tab present), the media view's
-// order is: lyrics, media, calendar, ... so the media tab and every tab after it
+// order is: lyrics, media, weather, ... so the media tab and every tab after it
 // sit one position later. Returns the media tab's index: 0 normally, 1 when pinned.
 int MediaTabIndex(const Settings& settings) {
     return (settings.lyricsPinnedFirst && settings.lyrics &&
@@ -2192,14 +2299,14 @@ int HardwareMonitorTabIndex(const Settings& settings) {
     if (!settings.hardwareMonitorModule) {
         return -1;
     }
-    return 2 + (settings.weather ? 1 : 0) + MediaTabIndex(settings);
+    return 1 + (settings.weather ? 1 : 0) + MediaTabIndex(settings);
 }
 
 int FileTrayTabIndex(const Settings& settings) {
     if (!settings.fileTrayModule) {
         return -1;
     }
-    return 2 + (settings.weather ? 1 : 0) + (settings.hardwareMonitorModule ? 1 : 0) +
+    return 1 + (settings.weather ? 1 : 0) + (settings.hardwareMonitorModule ? 1 : 0) +
            MediaTabIndex(settings);
 }
 
@@ -2207,18 +2314,27 @@ int DiscordTabIndex(const Settings& settings) {
     if (!settings.discordEnabled || !settings.discordDashboardTab) {
         return -1;
     }
-    return 2 + (settings.weather ? 1 : 0) + (settings.hardwareMonitorModule ? 1 : 0) +
+    return 1 + (settings.weather ? 1 : 0) + (settings.hardwareMonitorModule ? 1 : 0) +
            (settings.fileTrayModule ? 1 : 0) + MediaTabIndex(settings);
 }
 
 int AchievementsTabIndex(const Settings& settings) {
-    if (!settings.achievementAlertsEnabled || !settings.achievementDashboardTab) {
+    if (!AchievementTabShown(settings)) {
         return -1;
     }
-    return 2 + (settings.weather ? 1 : 0) + (settings.hardwareMonitorModule ? 1 : 0) +
+    return 1 + (settings.weather ? 1 : 0) + (settings.hardwareMonitorModule ? 1 : 0) +
            (settings.fileTrayModule ? 1 : 0) +
            ((settings.discordEnabled && settings.discordDashboardTab) ? 1 : 0) +
+           (DiscordActivityTabShown(settings) ? 1 : 0) +
            MediaTabIndex(settings);
+}
+
+// Sits right after the Discord card.
+int DiscordActivityTabIndex(const Settings& settings) {
+    if (!DiscordActivityTabShown(settings)) {
+        return -1;
+    }
+    return DiscordTabIndex(settings) + 1;
 }
 
 // Moves the dashboard one tab (+1 = next, -1 = previous). Clamped at both ends:
@@ -2809,7 +2925,7 @@ DiscordHitResult DiscordDashboardHitTest(const MediaContentPoint& pt, const Sett
         }
     }
 
-    const bool showKeybinds = settings.discordQuickKeybinds || tier3Voice;
+    const bool showKeybinds = DiscordVoiceControlsAvailable(settings, d);
     const bool showWebhook = settings.discordWebhookQuickSend && !settings.discordWebhookUrl.empty();
     D2D1_RECT_F muteRect{}, deafenRect{}, webhookRect{};
     DiscordActionButtonRects(pt.width, showKeybinds, showWebhook, &muteRect, &deafenRect, &webhookRect);
@@ -3294,6 +3410,114 @@ void WakeFromDeepSleep();
 
 void ApplyLookupHotkey();  // forward declaration; defined with Quick Lookup
 
+// With the hardware monitor switched off, everything that would sample or show
+// hardware stats is treated as disabled.
+void ApplyHwMonitorOverride(Settings& s) {
+    if (g_hwMonitorOff.load()) {
+        s.hardwareMonitorModule = false;
+        s.gameOverlay = false;
+        s.realGameFps = false;
+    }
+}
+
+// True when the collapsed island should show the live hardware telemetry strip.
+bool GameOverlayVisible(const Settings& settings) {
+    if (g_hwMonitorOff.load()) return false;
+    return (settings.gameOverlay && !g_gameOverlayHotkeyOff.load()) || g_gameOverlayPinned.load();
+}
+
+void ReleaseHardwareSamplers();  // forward declaration; defined with the PDH counters
+
+// The hardware monitor hotkey and menu item: switches hardware monitoring as a
+// whole on or off (not a view switch). Off releases every sampler; on makes the
+// Hardware tab available again without jumping to it.
+void ToggleHardwareMonitorPower() {
+    const bool turnOff = !g_hwMonitorOff.load();
+    {
+        std::lock_guard lock(g_settingsMutex);
+        const int curTab = NormalizedTabIndex(g_settings);
+        if (turnOff) {
+            const int hwTab = HardwareMonitorTabIndex(g_settings);
+            g_hwMonitorOff.store(true);
+            ApplyHwMonitorOverride(g_settings);
+            if (hwTab >= 0) {
+                if (curTab == hwTab) g_idleTab.store(MediaTabIndex(g_settings));
+                else if (curTab > hwTab) g_idleTab.store(curTab - 1);
+            }
+        } else {
+            g_hwMonitorOff.store(false);
+            g_settings.hardwareMonitorModule = Wh_GetIntSetting(L"Modules.HardwareMonitorModule") != 0;
+            g_settings.gameOverlay = Wh_GetIntSetting(L"Modules.GameOverlay") != 0;
+            g_settings.realGameFps = Wh_GetIntSetting(L"Modules.RealGameFps") != 0;
+            const int hwTab = HardwareMonitorTabIndex(g_settings);
+            if (hwTab >= 0 && curTab >= hwTab) g_idleTab.store(curTab + 1);  // stay on the same tab
+        }
+    }
+    Wh_SetIntValue(L"HwMonitorOff", turnOff ? 1 : 0);
+    // Don't come back straight into the stats strip.
+    g_gameOverlayPinned.store(false);
+    Wh_SetIntValue(L"GameOverlayPinned", 0);
+    if (turnOff) {
+        if (g_isFullscreen.load(std::memory_order_relaxed)) g_fullscreenOverrideVisible = false;
+        SetEtwFpsActive(false);
+        ReleaseHardwareSamplers();
+    }
+    {
+        std::lock_guard lock(g_stateMutex);
+        NotificationSnapshot n;
+        n.active = true;
+        n.app = L"Live Alerts";
+        n.title = turnOff ? L"Hardware monitor off" : L"Hardware monitor on";
+        n.expiresAt = NowSeconds() + 2.5;
+        g_state.notification = std::move(n);
+    }
+    g_layoutDirty = true;
+    if (g_hwnd) PostMessageW(g_hwnd, WM_APP_NEW_EVENT, 0, 0);
+}
+
+// Flips the hardware telemetry strip (hotkey and right-click menu share this).
+void ToggleGameOverlayVisible() {
+    const Settings settings = GetSettingsCopy();
+    const bool showNow = !GameOverlayVisible(settings);
+    g_gameOverlayPinned.store(showNow);
+    g_gameOverlayHotkeyOff.store(!showNow && settings.gameOverlay);
+    Wh_SetIntValue(L"GameOverlayPinned", showNow ? 1 : 0);
+    Wh_SetIntValue(L"GameOverlayHotkeyOff", g_gameOverlayHotkeyOff.load() ? 1 : 0);
+    // In a fullscreen game the island is normally auto-hidden, which also hid the
+    // FPS/CPU strip. Turning the strip on there now keeps it on screen until the
+    // game leaves fullscreen; turning it off lets the island hide again.
+    if (g_isFullscreen.load(std::memory_order_relaxed)) {
+        g_fullscreenOverrideVisible = showNow;
+    }
+    if (showNow) {
+        g_autoHiddenParked = false;
+    }
+    g_layoutDirty = true;
+}
+
+bool g_hwMonitorHotkeyRegistered = false;
+
+// Render thread only (RegisterHotKey must run on the window's thread).
+void ApplyHardwareMonitorHotkey() {
+    HWND hwnd = g_hwnd;
+    if (!hwnd) {
+        return;
+    }
+    if (g_hwMonitorHotkeyRegistered) {
+        UnregisterHotKey(hwnd, ID_HW_MONITOR_HOTKEY);
+        g_hwMonitorHotkeyRegistered = false;
+    }
+    const Settings settings = GetSettingsCopy();
+    if (!settings.hwMonitorHotkeyEnabled) {
+        return;
+    }
+    if (RegisterHotKey(hwnd, ID_HW_MONITOR_HOTKEY, settings.hwMonitorModifiers, settings.hwMonitorVk)) {
+        g_hwMonitorHotkeyRegistered = true;
+    } else {
+        Wh_Log(L"Failed to register hardware monitor hotkey (error %lu).", GetLastError());
+    }
+}
+
 void LoadSettings() {
     Settings next;
 
@@ -3460,6 +3684,33 @@ void LoadSettings() {
         }
     }
 
+    // ── Hardware monitor hotkey ───────────────────────────────────────────────
+    next.hwMonitorHotkeyEnabled = Wh_GetIntSetting(L"Shortcuts.HardwareMonitorHotkeyEnabled") != 0;
+    {
+        const std::wstring modStr = GetStringSettingCopy(L"Shortcuts.HardwareMonitorModifiers");
+        if (EqualsNoCase(modStr, L"ctrl_shift")) {
+            next.hwMonitorModifiers = MOD_CONTROL | MOD_SHIFT;
+        } else if (EqualsNoCase(modStr, L"alt_shift")) {
+            next.hwMonitorModifiers = MOD_ALT | MOD_SHIFT;
+        } else if (EqualsNoCase(modStr, L"win_alt")) {
+            next.hwMonitorModifiers = MOD_WIN | MOD_ALT;
+        } else if (EqualsNoCase(modStr, L"ctrl_alt_shift")) {
+            next.hwMonitorModifiers = MOD_CONTROL | MOD_ALT | MOD_SHIFT;
+        } else {
+            next.hwMonitorModifiers = MOD_CONTROL | MOD_ALT;
+        }
+        next.hwMonitorModifiers |= MOD_NOREPEAT;
+
+        const std::wstring keyStr = GetStringSettingCopy(L"Shortcuts.HardwareMonitorKey");
+        next.hwMonitorVk = 'H';
+        if (keyStr.size() == 1) {
+            const wchar_t ch = towupper(keyStr[0]);
+            if ((ch >= L'A' && ch <= L'Z') || (ch >= L'0' && ch <= L'9')) {
+                next.hwMonitorVk = static_cast<UINT>(ch);
+            }
+        }
+    }
+
     // ── Quick Lookup ─────────────────────────────────────────────────────────
     next.quickLookup = Wh_GetIntSetting(L"Modules.QuickLookup") != 0;
 
@@ -3500,6 +3751,30 @@ void LoadSettings() {
     next.doNotDisturbIndicator = Wh_GetIntSetting(L"Modules.DoNotDisturbIndicator") != 0;
     next.notificationRespectDnD = Wh_GetIntSetting(L"Modules.NotificationRespectDnD") != 0;
     next.achievementAlertsEnabled = Wh_GetIntSetting(L"Modules.AchievementAlertsEnabled") != 0;
+    next.achievementOnlyInGames = Wh_GetIntSetting(L"Modules.AchievementAlertsOnlyInGames") != 0;
+    next.achievementGameProcesses.clear();
+    {
+        const std::wstring raw = GetStringSettingCopy(L"Modules.AchievementGameProcesses");
+        size_t start = 0;
+        while (start <= raw.size()) {
+            const size_t comma = raw.find(L',', start);
+            const size_t end = (comma == std::wstring::npos) ? raw.size() : comma;
+            std::wstring token = raw.substr(start, end - start);
+            const size_t a = token.find_first_not_of(L" \t\r\n\"");
+            if (a != std::wstring::npos) {
+                const size_t b = token.find_last_not_of(L" \t\r\n\"");
+                std::wstring entry = token.substr(a, b - a + 1);
+                std::transform(entry.begin(), entry.end(), entry.begin(),
+                               [](wchar_t c) { return static_cast<wchar_t>(towlower(c)); });
+                if (entry.size() < 4 || entry.compare(entry.size() - 4, 4, L".exe") != 0) {
+                    entry += L".exe";
+                }
+                next.achievementGameProcesses.push_back(std::move(entry));
+            }
+            if (comma == std::wstring::npos) break;
+            start = comma + 1;
+        }
+    }
     {
         const int durMs = Wh_GetIntSetting(L"Modules.AchievementAlertDurationMs");
         next.achievementAlertDurationMs = (durMs > 0) ? ClampInt(durMs, 1500, 15000) : 5500;
@@ -3535,14 +3810,6 @@ void LoadSettings() {
     next.use24HourClock = EqualsNoCase(clockMode, L"24h");
     next.dateFormat = GetStringSettingCopy(L"Modules.DateFormat");
     next.dateFirst = Wh_GetIntSetting(L"Modules.DateFirst") != 0;
-    const std::wstring firstDay = GetStringSettingCopy(L"Modules.FirstDayOfWeek");
-    if (EqualsNoCase(firstDay, L"monday")) {
-        next.firstDayOfWeek = 1;
-    } else if (EqualsNoCase(firstDay, L"sunday")) {
-        next.firstDayOfWeek = 0;
-    } else {
-        next.firstDayOfWeek = -1;
-    }
     next.mediaPillClock = Wh_GetIntSetting(L"Modules.MediaPillClock") != 0;
 
     // ── Localization (#35) ───────────────────────────────────────────────────
@@ -3620,6 +3887,8 @@ void LoadSettings() {
     // ── Discord (Phoenix via Sunbird & Desktop) ──────────────────────────────
     next.discordEnabled = Wh_GetIntSetting(L"Discord.Enabled") != 0;
     next.discordDashboardTab = Wh_GetIntSetting(L"Discord.DashboardTab") != 0;
+    next.discordActivityTab = Wh_GetIntSetting(L"Discord.ActivityTab") != 0;
+    next.discordCollapsedInfo = Wh_GetIntSetting(L"Discord.CollapsedPillInfo") != 0;
     next.discordVoiceAudioDetect = Wh_GetIntSetting(L"Discord.VoiceAudioDetect") != 0;
     next.discordAppVolumeControl = Wh_GetIntSetting(L"Discord.AppVolumeControl") != 0;
     next.discordQuickKeybinds = Wh_GetIntSetting(L"Discord.QuickKeybinds") != 0;
@@ -3648,11 +3917,17 @@ void LoadSettings() {
     next.discordTier3VoiceChannelCard = Wh_GetIntSetting(L"Discord.Tier3VoiceChannelCard") != 0;
     next.discordTier3IncomingCalls = Wh_GetIntSetting(L"Discord.Tier3IncomingCalls") != 0;
     next.discordTier3UnreadMentions = Wh_GetIntSetting(L"Discord.Tier3UnreadMentions") != 0;
+    {
+        const std::wstring ap = GetStringSettingCopy(L"Discord.AttachmentPreviews");
+        next.discordAttachmentPreviews = EqualsNoCase(ap, L"off") ? 0 : (EqualsNoCase(ap, L"all") ? 2 : 1);
+    }
     next.tintOpacity = Clamp(Wh_GetIntSetting(L"Themes.TintIntensity") / 100.0f, 0.0f, 1.0f);
     const int settingOpacity = Wh_GetIntSetting(L"Themes.PillOpacity");
     const int localOpacity = Wh_GetIntValue(L"PillOpacityOverride", -1);
     g_pillOpacityOverride.store(localOpacity);
     g_gameOverlayPinned.store(Wh_GetIntValue(L"GameOverlayPinned", 0) != 0);
+    g_gameOverlayHotkeyOff.store(Wh_GetIntValue(L"GameOverlayHotkeyOff", 0) != 0);
+    g_hwMonitorOff.store(Wh_GetIntValue(L"HwMonitorOff", 0) != 0);
     g_pinnedExpanded.store(Wh_GetIntValue(L"PinnedExpanded", 0) != 0);
     next.pillOpacity = Clamp((localOpacity >= 0 ? localOpacity : settingOpacity) / 100.0f,
                              0.35f, 1.0f);
@@ -3938,12 +4213,16 @@ void LoadSettings() {
             next.hideShowVk != g_settings.hideShowVk ||
             next.quickLookup != g_settings.quickLookup ||
             next.lookupModifiers != g_settings.lookupModifiers ||
-            next.lookupVk != g_settings.lookupVk;
+            next.lookupVk != g_settings.lookupVk ||
+            next.hwMonitorHotkeyEnabled != g_settings.hwMonitorHotkeyEnabled ||
+            next.hwMonitorModifiers != g_settings.hwMonitorModifiers ||
+            next.hwMonitorVk != g_settings.hwMonitorVk;
         backdropChanged =
             next.backdropMaterial != g_settings.backdropMaterial ||
             std::fabs(next.backdropTint - g_settings.backdropTint) > 0.001f ||
             std::fabs(next.backdropFillAlpha - g_settings.backdropFillAlpha) > 0.001f ||
             next.alwaysOnTop != g_settings.alwaysOnTop;
+        ApplyHwMonitorOverride(next);
         g_settings = std::move(next);
     }
     if (achDisabled) {
@@ -4434,6 +4713,7 @@ void ApplyHideShowHotkey() {
     // Quick Lookup shares this entry point so both hotkeys are registered,
     // re-registered and released in the same places (render thread only).
     ApplyLookupHotkey();
+    ApplyHardwareMonitorHotkey();
     if (!g_hwnd) {
         return;
     }
@@ -5399,6 +5679,121 @@ std::wstring StripExtension(std::wstring value) {
     return value;
 }
 
+// Is the foreground app a game? Used to keep achievement popups from appearing
+// while you are in a browser, Discord, the desktop, etc. Deliberately cheap: one
+// window/process query, no enumeration. `gameName` is the payload's "game" so a
+// window titled like the game also counts (covers games installed anywhere).
+bool IsForegroundAppAGame(const Settings& settings, const std::wstring& gameName) {
+    HWND fg = GetForegroundWindow();
+    if (!fg || fg == g_hwnd || fg == GetDesktopWindow() || fg == GetShellWindow()) {
+        return false;
+    }
+    wchar_t cls[64] = {};
+    GetClassNameW(fg, cls, ARRAYSIZE(cls));
+    if (wcscmp(cls, L"Shell_TrayWnd") == 0 || wcscmp(cls, L"Progman") == 0 ||
+        wcscmp(cls, L"WorkerW") == 0 || wcscmp(cls, L"Windows.UI.Core.CoreWindow") == 0) {
+        return false;
+    }
+    DWORD pid = 0;
+    GetWindowThreadProcessId(fg, &pid);
+    std::wstring exePath;
+    if (!pid || !ProcessImageNameForPid(pid, &exePath)) {
+        // Protected / anti-cheat processes often refuse PROCESS_QUERY_LIMITED_INFORMATION;
+        // those are almost always games, so fall back to the fullscreen test.
+        return IsForegroundFullscreen(g_hwnd);
+    }
+    const std::wstring lowerPath = ToLowerCopy(exePath);
+    const std::wstring exe = BaseNameFromPath(lowerPath);
+
+    // Your own list always wins.
+    for (const std::wstring& extra : settings.achievementGameProcesses) {
+        if (exe == extra) return true;
+    }
+
+    // Apps that are never games, even fullscreen (video in a browser, etc.).
+    static const wchar_t* const kNeverGames[] = {
+        L"explorer.exe", L"chrome.exe", L"msedge.exe", L"firefox.exe", L"brave.exe",
+        L"opera.exe", L"opera_gx.exe", L"vivaldi.exe", L"arc.exe", L"zen.exe",
+        L"librewolf.exe", L"waterfox.exe", L"thorium.exe", L"floorp.exe",
+        L"discord.exe", L"discordptb.exe", L"discordcanary.exe", L"phoenix.exe",
+        L"sunbird.exe", L"vlc.exe", L"mpv.exe", L"mpc-hc64.exe", L"mpc-be64.exe",
+        L"potplayermini64.exe", L"wmplayer.exe", L"spotify.exe", L"music.ui.exe",
+        L"video.ui.exe", L"microsoft.media.player.exe", L"photos.exe", L"plex.exe",
+        L"code.exe", L"codium.exe", L"vscodium.exe", L"cursor.exe", L"windsurf.exe",
+        L"devenv.exe", L"rider64.exe", L"idea64.exe", L"pycharm64.exe", L"clion64.exe",
+        L"sublime_text.exe", L"notepad.exe", L"notepad++.exe", L"clangd.exe",
+        L"windowsterminal.exe", L"powershell.exe", L"pwsh.exe", L"cmd.exe", L"conhost.exe",
+        L"winword.exe", L"excel.exe", L"powerpnt.exe", L"outlook.exe", L"onenote.exe",
+        L"olk.exe", L"acrobat.exe", L"acrord32.exe", L"sumatrapdf.exe",
+        L"obs64.exe", L"telegram.exe", L"whatsapp.exe", L"slack.exe", L"teams.exe",
+        L"ms-teams.exe", L"zoom.exe", L"signal.exe", L"claude.exe",
+        L"windhawk.exe", L"dlss swapper.exe", L"taskmgr.exe", L"systemsettings.exe",
+        L"steam.exe", L"steamwebhelper.exe", L"epicgameslauncher.exe", L"galaxyclient.exe",
+        L"eadesktop.exe", L"ubisoftconnect.exe", L"battle.net.exe", L"playnite.desktopapp.exe",
+        L"playnite.fullscreenapp.exe", L"heroic.exe", L"recomplauncher.exe",
+        L"quiverlauncher.exe", L"exoplanetes.exe",
+        L"applicationframehost.exe", L"searchhost.exe", L"startmenuexperiencehost.exe",
+        L"shellexperiencehost.exe", L"lockapp.exe",
+    };
+    for (const wchar_t* never : kNeverGames) {
+        if (exe == never) return false;
+    }
+
+    // Store/launcher library install folders. A plain "\games\" folder is NOT
+    // enough on its own: people keep launchers, editors and tools there too.
+    static const wchar_t* const kGameDirs[] = {
+        L"\\steamapps\\common\\", L"\\epic games\\", L"\\gog galaxy\\games\\",
+        L"\\gog games\\", L"\\xboxgames\\", L"\\ea games\\", L"\\origin games\\",
+        L"\\ubisoft game launcher\\games\\", L"\\riot games\\",
+        L"\\amazon games\\library\\", L"\\itch\\apps\\",
+        L"\\heroic\\games\\", L"\\playnite\\games\\",
+    };
+    for (const wchar_t* dir : kGameDirs) {
+        if (lowerPath.find(dir) != std::wstring::npos) return true;
+    }
+
+    // Emulators (RetroAchievements and friends).
+    static const wchar_t* const kEmulators[] = {
+        L"retroarch.exe", L"rpcs3.exe", L"pcsx2.exe", L"pcsx2-qt.exe", L"pcsx2-qtx64.exe",
+        L"pcsx2-qtx64-avx2.exe", L"dolphin.exe", L"duckstation-qt-x64-releaseltcg.exe",
+        L"duckstation.exe", L"ppsspp.exe", L"ppssppwindows64.exe", L"cemu.exe", L"ryujinx.exe",
+        L"yuzu.exe", L"suyu.exe", L"citron.exe", L"xemu.exe", L"xenia.exe", L"xenia_canary.exe",
+        L"bizhawk.exe", L"emuhawk.exe", L"mesen.exe", L"snes9x.exe", L"snes9x-x64.exe",
+        L"mgba.exe", L"melonds.exe", L"citra.exe", L"citra-qt.exe", L"lime3ds.exe",
+        L"azahar.exe", L"flycast.exe", L"redream.exe", L"shadps4.exe", L"vita3k.exe",
+        L"ares.exe", L"project64.exe", L"simple64-gui.exe", L"fceux.exe", L"fceux64.exe",
+        L"ralibretro.exe", L"rasnes9x.exe", L"rap64.exe", L"ravba.exe", L"ranes.exe",
+    };
+    for (const wchar_t* emu : kEmulators) {
+        if (exe == emu) return true;
+    }
+
+    // The achievement's game name in the window title or the exe's install path
+    // (letters and digits only, so "Breath of the Wild" matches
+    // "...\TheLegendOfZeldaBreathOfTheWild-...\savagewind.exe").
+    auto alnum = [](const std::wstring& s) {
+        std::wstring out;
+        for (wchar_t ch : s) {
+            if (iswalnum(ch)) out.push_back(static_cast<wchar_t>(towlower(ch)));
+        }
+        return out;
+    };
+    const std::wstring game = alnum(gameName);
+    if (game.size() >= 4) {
+        wchar_t title[256] = {};
+        GetWindowTextW(fg, title, ARRAYSIZE(title));
+        const std::wstring titleKey = alnum(title);
+        if (!titleKey.empty() && titleKey.find(game) != std::wstring::npos) return true;
+        // A window titled with a long chunk of the game's name, e.g. "Elden Ring"
+        // for "ELDEN RING NIGHTREIGN". Short titles like "Home" don't count.
+        if (titleKey.size() >= 8 && game.find(titleKey) != std::wstring::npos) return true;
+        if (alnum(lowerPath).find(game) != std::wstring::npos) return true;
+    }
+
+    // Anything else running fullscreen / borderless-fullscreen.
+    return IsForegroundFullscreen(g_hwnd);
+}
+
 bool ProcessImageNameForWindow(HWND hwnd, std::wstring* imageName) {
     if (!imageName) {
         return false;
@@ -5725,6 +6120,69 @@ PixelsRef FindAppIconByName(const std::wstring& appName, UINT size) {
 
     if (data.bestHwnd) {
         pixels = GetWindowIconPixels(data.bestHwnd, size);
+    }
+    return pixels;
+}
+
+// Discord / Discord Phoenix icon straight from the installed exe. The toast
+// logo Windows hands us for Phoenix (and the window lookup while it sits in the
+// tray) is often missing or the generic app icon. Only successes are cached,
+// so a miss at startup is retried next time.
+PixelsRef FindDiscordAppIcon(bool phoenix, UINT size) {
+    static std::mutex s_mutex;
+    static PixelsRef s_cache[2];
+    const int idx = phoenix ? 1 : 0;
+    {
+        std::lock_guard lock(s_mutex);
+        if (s_cache[idx]) return s_cache[idx];
+    }
+
+    std::vector<std::wstring> exes;
+    wchar_t localApp[MAX_PATH] = {};
+    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, localApp))) {
+        const std::wstring base(localApp);
+        const std::wstring phoenixExe = base + L"\\DiscordPhoenix\\app\\Discord.exe";
+        const std::wstring sunbirdExe = base + L"\\Sunbird\\sunbird.exe";
+        const std::wstring stockExe = base + L"\\Discord\\Update.exe";
+        if (phoenix) {
+            exes = {phoenixExe, sunbirdExe, stockExe};
+        } else {
+            exes = {stockExe, phoenixExe};
+        }
+    }
+
+    PixelsRef pixels;
+    if (!phoenix) {
+        pixels = FindAppIconByName(L"Discord", size);
+    }
+    using PrivateExtractIconsW_t = UINT(WINAPI*)(LPCWSTR, int, int, int, HICON*, UINT*, UINT, UINT);
+    static auto pPrivateExtractIconsW = reinterpret_cast<PrivateExtractIconsW_t>(
+        GetProcAddress(GetModuleHandleW(L"user32.dll"), "PrivateExtractIconsW"));
+    for (const std::wstring& exe : exes) {
+        if (pixels) break;
+        if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+        HICON hIcon = nullptr;
+        UINT iconId = 0;
+        if (pPrivateExtractIconsW &&
+            pPrivateExtractIconsW(exe.c_str(), 0, static_cast<int>(size), static_cast<int>(size), &hIcon, &iconId, 1, 0) == 1 &&
+            hIcon) {
+            pixels = IconToPixelsRef(hIcon, size);
+            DestroyIcon(hIcon);
+            continue;
+        }
+        SHFILEINFOW sfi = {};
+        if (SHGetFileInfoW(exe.c_str(), 0, &sfi, sizeof(sfi), SHGFI_ICON | SHGFI_LARGEICON) && sfi.hIcon) {
+            pixels = IconToPixelsRef(sfi.hIcon, size);
+            DestroyIcon(sfi.hIcon);
+        }
+    }
+    if (phoenix && !pixels) {
+        pixels = FindAppIconByName(L"Discord", size);
+    }
+
+    if (pixels) {
+        std::lock_guard lock(s_mutex);
+        s_cache[idx] = pixels;
     }
     return pixels;
 }
@@ -6093,6 +6551,15 @@ DWORD WINAPI MediaThreadProc(void*) {
     Manager manager{nullptr};
     bool loggedUnavailable = false;
     int64_t pendingSeekBaseline = -1;  // guards against bogus "went backwards" readings
+    // Frozen-timeline fallback (YouTube Music and some browser/PWA players):
+    // they keep reporting the same Position() (often 0) while refreshing
+    // LastUpdatedTime, which pinned the island's progress at 0:00. Once the raw
+    // position has not moved for a while during playback, the island keeps its
+    // own clock for that track instead.
+    std::wstring frozenTrackKey;
+    int64_t frozenLastRawPos = -1;
+    ULONGLONG frozenLastRawPosAt = 0;
+    bool timelineFrozen = false;
     MediaSourceTracker sourceTracker;
     ULONGLONG pendingSeekBaselineTickCount = 0;
 
@@ -6131,6 +6598,27 @@ DWORD WINAPI MediaThreadProc(void*) {
                         int64_t np = rawPos;
                         int64_t ne = timeline.EndTime().count();
                         bool npP = (playback.PlaybackStatus() == PlaybackStatus::Playing);
+
+                        {
+                            const ULONGLONG tickNow = GetTickCount64();
+                            const std::wstring trackKey = next.title + L"\x1f" + next.artist;
+                            if (trackKey != frozenTrackKey) {
+                                frozenTrackKey = trackKey;
+                                frozenLastRawPos = rawPos;
+                                frozenLastRawPosAt = tickNow;
+                                timelineFrozen = false;
+                            } else if (rawPos != frozenLastRawPos) {
+                                // The source reported real movement (or a seek): trust it again.
+                                frozenLastRawPos = rawPos;
+                                frozenLastRawPosAt = tickNow;
+                                timelineFrozen = false;
+                            } else if (npP && tickNow - frozenLastRawPosAt > 2500) {
+                                timelineFrozen = true;
+                            } else if (!npP) {
+                                // Paused time doesn't count towards "stuck".
+                                frozenLastRawPosAt = tickNow;
+                            }
+                        }
                         if (npP) {
                             // Position() is the position at LastUpdatedTime, not "now".
                             try {
@@ -6144,6 +6632,26 @@ DWORD WINAPI MediaThreadProc(void*) {
                         }
 
                         std::lock_guard lock(g_stateMutex);
+                        if (timelineFrozen && g_state.media.title == next.title &&
+                            g_state.media.artist == next.artist) {
+                            // Own clock: keep the last position and let the renderer
+                            // extrapolate from lastUpdatedTicks; bake elapsed time in
+                            // on pause so it doesn't jump back.
+                            const ULONGLONG tickNow = GetTickCount64();
+                            int64_t pos = g_state.media.positionTicks;
+                            ULONGLONG upd = g_state.media.lastUpdatedTicks ? g_state.media.lastUpdatedTicks : tickNow;
+                            if (g_state.media.playing && !npP) {
+                                pos += static_cast<int64_t>(tickNow - upd) * 10000;
+                                upd = tickNow;
+                            } else if (!g_state.media.playing && npP) {
+                                upd = tickNow;
+                            }
+                            if (ne > 0 && pos > ne) pos = ne;
+                            next.positionTicks = pos;
+                            next.endTicks = ne;
+                            next.lastUpdatedTicks = upd;
+                            pendingSeekBaseline = -1;
+                        } else {
                         // Some sources (notably the Spotify desktop app) refresh LastUpdatedTime
                         // without moving Position(), which makes the estimate jump backwards.
                         // Hold off until a second poll confirms it is a real seek.
@@ -6193,6 +6701,7 @@ DWORD WINAPI MediaThreadProc(void*) {
                             next.endTicks = g_state.media.endTicks;
                             next.lastUpdatedTicks = g_state.media.lastUpdatedTicks;
                         }
+                        }  // !timelineFrozen
                     }
 
                     next.sourceAppUserModelId = session.SourceAppUserModelId().c_str();
@@ -6366,7 +6875,8 @@ DWORD WINAPI MediaThreadProc(void*) {
             if (isDifferentTrack) {
                 next.titleChangedAt = NowSeconds();
                 trackJustChanged = true;
-                g_idleTab = 0;
+                // No longer jumps back to the first tab on a new track: the island
+                // stays on whichever tab was last used.
             }
 
             if (g_state.media.art &&
@@ -6596,6 +7106,17 @@ DWORD WINAPI NotificationThreadProc(void*) {
                         continue;
                     }
 
+                    // Everything new in this poll is collected first and shown once
+                    // afterwards. Previously each one overwrote the last as it was
+                    // parsed, so a burst of Discord messages showed whichever happened
+                    // to be enumerated last (not necessarily the newest), and the rest
+                    // were silently lost.
+                    struct FreshToast {
+                        int64_t created = 0;
+                        NotificationSnapshot snap;
+                    };
+                    std::vector<FreshToast> fresh;
+
                     for (uint32_t i = 0; i < notifications.Size(); ++i) {
                         try {
                             auto userNotification = notifications.GetAt(i);
@@ -6633,7 +7154,20 @@ DWORD WINAPI NotificationThreadProc(void*) {
                                     (lowerApp.find(L"discord") != std::wstring::npos ||
                                      lowerApp.find(L"phoenix") != std::wstring::npos);
                             }
+                            // Phoenix toasts come without a usable logo (generic app icon),
+                            // so Discord-family apps use the icon from their own exe.
+                            std::wstring lowerAumid;
                             try {
+                                lowerAumid = ToLowerCopy(std::wstring(appInfo.AppUserModelId().c_str()));
+                            } catch (...) {
+                            }
+                            if (lowerApp.find(L"phoenix") != std::wstring::npos ||
+                                lowerApp.find(L"sunbird") != std::wstring::npos ||
+                                lowerAumid.find(L"phoenix") != std::wstring::npos ||
+                                lowerAumid.find(L"sunbird") != std::wstring::npos) {
+                                snapshot.icon = FindDiscordAppIcon(true, 64);
+                            }
+                            if (!snapshot.icon) try {
                                 auto logo = displayInfo.GetLogo({32.0f, 32.0f});
                                 std::vector<uint8_t> logoBytes = ReadWinRtStreamBytes(logo);
                                 if (!logoBytes.empty()) {
@@ -6648,6 +7182,9 @@ DWORD WINAPI NotificationThreadProc(void*) {
                             if (!snapshot.icon && !snapshot.app.empty()) {
                                 snapshot.icon = FindAppIconByName(snapshot.app, 64);
                             }
+                            if (!snapshot.icon && lowerApp.find(L"discord") != std::wstring::npos) {
+                                snapshot.icon = FindDiscordAppIcon(false, 64);
+                            }
 
                             auto notification = userNotification.Notification();
                             auto binding = notification.Visual().GetBinding(KnownNotificationBindings::ToastGeneric());
@@ -6656,27 +7193,35 @@ DWORD WINAPI NotificationThreadProc(void*) {
                                 if (textElements.Size() > 0) {
                                     snapshot.title = textElements.GetAt(0).Text().c_str();
                                 }
-                                if (textElements.Size() > 1) {
-                                    snapshot.body = textElements.GetAt(1).Text().c_str();
+                                // Every body line, not just the first one.
+                                for (uint32_t ti = 1; ti < textElements.Size(); ++ti) {
+                                    std::wstring line = textElements.GetAt(ti).Text().c_str();
+                                    if (line.empty()) continue;
+                                    if (!snapshot.body.empty()) snapshot.body += L"\n";
+                                    snapshot.body += line;
                                 }
                             }
 
+                            snapshot.header = snapshot.title;
                             if (snapshot.title.empty()) {
                                 snapshot.title = snapshot.app.empty() ? L"New notification" : snapshot.app;
                             }
                             if (!snapshot.body.empty()) {
-                                snapshot.title += L" - " + snapshot.body;
+                                snapshot.title += L" - " + FlattenMessageLines(snapshot.body);
                             }
-                            if (snapshot.title.size() > 120) {
-                                snapshot.title.resize(120);
+                            const size_t titleCap = snapshot.isDiscord ? kDiscordPreviewMax : 120;
+                            if (snapshot.title.size() > titleCap) {
+                                snapshot.title.resize(titleCap);
                                 snapshot.title += L"...";
                             }
 
-                            {
-                                std::lock_guard lock(g_stateMutex);
-                                g_state.notification = std::move(snapshot);
+                            FreshToast ft;
+                            try {
+                                ft.created = userNotification.CreationTime().time_since_epoch().count();
+                            } catch (...) {
                             }
-                            TriggerNudge();
+                            ft.snap = std::move(snapshot);
+                            fresh.push_back(std::move(ft));
                         } catch (const winrt::hresult_error& nex) {
                             if (nex.to_abi() == static_cast<int32_t>(0x80004001) || nex.to_abi() == static_cast<int32_t>(0x80040154)) { // E_NOTIMPL or REGDB_E_CLASSNOTREG
                                 // UWP subsystem not ready, skip without spamming logs
@@ -6685,6 +7230,74 @@ DWORD WINAPI NotificationThreadProc(void*) {
                             }
                         } catch (...) {
                             Wh_Log(L"Failed to parse a notification; skipping.");
+                        }
+                    }
+
+                    if (!fresh.empty()) {
+                        std::stable_sort(fresh.begin(), fresh.end(),
+                                         [](const FreshToast& a, const FreshToast& b) {
+                                             return a.created < b.created;
+                                         });
+                        const double nowSec = NowSeconds();
+                        int discordCount = 0;
+                        bool discordForeground = false;
+                        {
+                            // Discord itself is in front: you are already looking
+                            // at the message, so don't pop a duplicate over it.
+                            HWND fgw = GetForegroundWindow();
+                            DWORD fgPid = 0;
+                            if (fgw) GetWindowThreadProcessId(fgw, &fgPid);
+                            std::wstring fgExe;
+                            if (fgPid && ProcessImageNameForPid(fgPid, &fgExe)) {
+                                const std::wstring b = ToLowerCopy(BaseNameFromPath(fgExe));
+                                discordForeground = b == L"discord.exe" || b == L"discordptb.exe" ||
+                                                    b == L"discordcanary.exe" || b == L"phoenix.exe";
+                            }
+                        }
+                        NotificationSnapshot toShow;
+                        bool haveToShow = false;
+                        {
+                            std::lock_guard lock(g_stateMutex);
+                            for (FreshToast& ft : fresh) {
+                                NotificationSnapshot& sn = ft.snap;
+                                if (sn.isDiscord) {
+                                    // "Author (#channel, Server)" -> author + channel
+                                    std::wstring author = sn.header;
+                                    std::wstring channel;
+                                    const size_t paren = author.rfind(L" (");
+                                    if (paren != std::wstring::npos && !author.empty() &&
+                                        author.back() == L')') {
+                                        channel = author.substr(paren + 2, author.size() - paren - 3);
+                                        author.resize(paren);
+                                    }
+                                    PushDiscordRecent(g_state.discord, author, channel, sn.body, nowSec);
+                                    g_layoutDirty = true;
+                                    // Already announced by the Sunbird bridge a moment ago.
+                                    const DiscordSnapshot& dd = g_state.discord;
+                                    if (nowSec - dd.lastBridgeAlertAt < 8.0 &&
+                                        !dd.lastBridgeAlertAuthor.empty() &&
+                                        sn.header.find(dd.lastBridgeAlertAuthor) != std::wstring::npos) {
+                                        continue;
+                                    }
+                                    if (discordForeground) {
+                                        continue;
+                                    }
+                                    ++discordCount;
+                                    sn.expiresAt = nowSec + DiscordAlertSeconds(sn.title);  // messages need reading
+                                }
+                                toShow = sn;  // fresh is oldest -> newest, so the newest wins
+                                haveToShow = true;
+                            }
+                            if (haveToShow) {
+                                if (toShow.isDiscord && discordCount > 1) {
+                                    toShow.title = std::to_wstring(discordCount) + L" new Discord messages - " +
+                                                   toShow.title;
+                                }
+                                g_state.notification = std::move(toShow);
+                            }
+                        }
+                        if (haveToShow) {
+                            TriggerNudge();
                         }
                     }
 
@@ -7593,7 +8206,8 @@ struct HttpResult {
     }
 };
 
-HttpResult HttpGetEx(const wchar_t* host, const wchar_t* path, bool https, const wchar_t* userAgent) {
+HttpResult HttpGetEx(const wchar_t* host, const wchar_t* path, bool https, const wchar_t* userAgent,
+                     size_t maxBytes = 4u * 1024u * 1024u) {
     HttpResult result;
     HINTERNET hSession = WinHttpOpen(userAgent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                                      WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
@@ -7637,7 +8251,7 @@ HttpResult HttpGetEx(const wchar_t* host, const wchar_t* path, bool https, const
                             break;
                         }
                         result.body.append(buffer.data(), downloaded);
-                        if (result.body.size() > 4u * 1024u * 1024u) {  // sanity cap
+                        if (result.body.size() > maxBytes) {  // sanity cap
                             readOk = false;
                             break;
                         }
@@ -9522,6 +10136,7 @@ ULONGLONG FileTimeToUInt64(FILETIME ft) {
 
 static PDH_HQUERY g_gpuQuery = NULL;
 static PDH_HCOUNTER g_gpuCounter = NULL;
+static std::vector<BYTE> g_gpuBuf;  // PDH result buffer, freed when the monitor is off
 
 static void InitGpuQuery() {
     if (g_gpuQuery == NULL) {
@@ -9538,7 +10153,8 @@ static int GetGpuUsage() {
 
     PdhCollectQueryData(g_gpuQuery);
 
-    static std::vector<BYTE> s_gpuBuf(32768);
+    if (g_gpuBuf.empty()) g_gpuBuf.resize(32768);
+    std::vector<BYTE>& s_gpuBuf = g_gpuBuf;
     DWORD bufferSize = static_cast<DWORD>(s_gpuBuf.size());
     DWORD itemCount = 0;
     PDH_STATUS st = PdhGetFormattedCounterArrayW(
@@ -9566,6 +10182,7 @@ static int GetGpuUsage() {
 static PDH_HQUERY g_netQuery = NULL;
 static PDH_HCOUNTER g_netUpCounter = NULL;
 static PDH_HCOUNTER g_netDownCounter = NULL;
+static std::vector<BYTE> g_netBuf;
 
 static void InitNetQuery() {
     if (g_netQuery == NULL) {
@@ -9585,8 +10202,9 @@ static void GetNetworkUsage(float& outUpMbps, float& outDownMbps) {
 
     PdhCollectQueryData(g_netQuery);
 
-    static std::vector<BYTE> s_netBuf(8192);
+    if (g_netBuf.empty()) g_netBuf.resize(8192);
     auto getSum = [](PDH_HCOUNTER counter) -> double {
+        std::vector<BYTE>& s_netBuf = g_netBuf;
         DWORD bufferSize = static_cast<DWORD>(s_netBuf.size());
         DWORD itemCount = 0;
         PDH_STATUS st = PdhGetFormattedCounterArrayW(
@@ -9614,6 +10232,36 @@ static void GetNetworkUsage(float& outUpMbps, float& outDownMbps) {
     // Bytes to Mbps
     outUpMbps = static_cast<float>(getSum(g_netUpCounter) * 8.0 / 1000000.0);
     outDownMbps = static_cast<float>(getSum(g_netDownCounter) * 8.0 / 1000000.0);
+}
+
+// Hardware monitor switched off: close the PDH queries, free their buffers and
+// clear the last readings. They are rebuilt on the next sample after turning on.
+// Render thread only (the same thread that samples).
+void ReleaseHardwareSamplers() {
+    if (g_gpuQuery) {
+        PdhCloseQuery(g_gpuQuery);
+        g_gpuQuery = NULL;
+        g_gpuCounter = NULL;
+    }
+    if (g_netQuery) {
+        PdhCloseQuery(g_netQuery);
+        g_netQuery = NULL;
+        g_netUpCounter = NULL;
+        g_netDownCounter = NULL;
+    }
+    std::vector<BYTE>().swap(g_gpuBuf);
+    std::vector<BYTE>().swap(g_netBuf);
+    g_prevIdleTime = {};
+    g_prevKernelTime = {};
+    g_prevUserTime = {};
+    std::lock_guard lock(g_stateMutex);
+    g_state.system.cpuPercent = 0;
+    g_state.system.gpuPercent = 0;
+    g_state.system.netUpMbps = 0.0f;
+    g_state.system.netDownMbps = 0.0f;
+    g_state.system.gameFps = -1;
+    g_state.system.foregroundTitle.clear();
+    g_state.system.foregroundTitle.shrink_to_fit();
 }
 
 // ---- Endpoint volume notifications ----
@@ -9923,7 +10571,11 @@ DWORD WINAPI ThreadProc(void*) {
     if (status != ERROR_SUCCESS) {
         if (status == ERROR_ACCESS_DENIED) {
             g_accessDenied.store(true, std::memory_order_relaxed);
-            Wh_Log(L"ETW FPS: Access denied starting DXGI trace. Run Windhawk elevated or add your user to 'Performance Log Users' for real game FPS.");
+            // This mod runs inside explorer.exe, which is never elevated, so running
+            // Windhawk as admin does not help here. The user account itself needs
+            // to be in "Performance Log Users" (then sign out and back in).
+            Wh_Log(L"ETW FPS: Access denied starting DXGI trace. Add your account to 'Performance Log Users' "
+                   L"(right-click the island > Enable real game FPS), then sign out and back in.");
         } else {
             Wh_Log(L"ETW FPS: StartTraceW failed (%lu).", status);
         }
@@ -10013,6 +10665,30 @@ int ComputeFps() {
         return -1;
     }
     return ClampInt(static_cast<int>(std::lround(static_cast<double>(count - 1) / spanSec)), 1, 2000);
+}
+
+// Adds the signed-in account to the built-in "Performance Log Users" group via
+// one UAC prompt. Uses the well-known SID S-1-5-32-559 so it also works on
+// non-English Windows, where the group has a translated name. The new group
+// membership only applies to a fresh logon token, so a sign-out is required.
+void RequestEtwPermission() {
+    wchar_t user[256] = {};
+    wchar_t domain[256] = {};
+    GetEnvironmentVariableW(L"USERNAME", user, ARRAYSIZE(user));
+    GetEnvironmentVariableW(L"USERDOMAIN", domain, ARRAYSIZE(domain));
+    if (!user[0]) {
+        return;
+    }
+    std::wstring member = domain[0] ? (std::wstring(domain) + L"\\" + user) : std::wstring(user);
+    std::wstring escaped;
+    for (wchar_t c : member) {
+        escaped.push_back(c);
+        if (c == L'\'') escaped.push_back(L'\'');  // PowerShell single-quote escape
+    }
+    const std::wstring args =
+        L"-NoProfile -WindowStyle Hidden -Command \"Add-LocalGroupMember -SID 'S-1-5-32-559' -Member '" +
+        escaped + L"' -ErrorAction SilentlyContinue\"";
+    ShellExecuteW(nullptr, L"runas", L"powershell.exe", args.c_str(), nullptr, SW_HIDE);
 }
 
 }  // namespace EtwFps
@@ -10943,9 +11619,230 @@ void PlayAchievementUnlockSound(const Settings& settings) {
     }
 }
 
+// ── Game sessions (Achievements tab) ─────────────────────────────────────
+// A session starts on an Exoplanetes {"type":"game","state":"start"} event, or
+// on an achievement while a game is in front. It ends 30 s after the game's
+// process exits (or on {"state":"stop"}). The watcher thread only ever waits on
+// handles / a deadline: no polling, except a bounded 60 s search for the game
+// process right after a launch when no pid was given.
+// kernel32 export (psapi.h isn't included; no extra library needed).
+extern "C" BOOL WINAPI K32EnumProcesses(DWORD* lpidProcess, DWORD cb, LPDWORD lpcbNeeded);
+
+namespace GameSession {
+
+std::mutex g_mutex;
+std::wstring g_game;
+uint64_t g_id = 0;
+HANDLE g_thread = nullptr;
+HANDLE g_cancel = nullptr;         // ends the current watcher thread early
+std::atomic<bool> g_stopRequested{false};
+
+struct WatchArgs {
+    uint64_t id;
+    DWORD pid;
+    std::wstring installDir;       // lower-case, trailing backslash
+    HANDLE cancel;
+    bool graceOnly;                // "stop": just the grace period, then end
+};
+
+void SetActive(bool active, uint64_t id) {
+    {
+        std::lock_guard lock(g_mutex);
+        if (id != g_id) return;  // a newer session took over
+        if (!active) g_game.clear();
+    }
+    {
+        // Keep the user on the same tab; leave the Achievements tab if it goes.
+        std::lock_guard lock(g_settingsMutex);
+        if (g_achievementSessionActive.load() == active) return;
+        const int cur = NormalizedTabIndex(g_settings);  // with the old tab set
+        if (active) {
+            g_achievementSessionActive.store(true);
+            const int achIdx = AchievementsTabIndex(g_settings);
+            if (achIdx >= 0 && cur >= achIdx) g_idleTab.store(cur + 1);
+        } else {
+            const int achIdx = AchievementsTabIndex(g_settings);  // still counted
+            g_achievementSessionActive.store(false);
+            if (achIdx >= 0) {
+                if (cur == achIdx) g_idleTab.store(MediaTabIndex(g_settings));
+                else if (cur > achIdx) g_idleTab.store(cur - 1);
+            }
+        }
+    }
+    g_layoutDirty = true;
+    if (g_hwnd) PostMessageW(g_hwnd, WM_APP_MOUSE_WAKE, 0, 0);
+}
+
+// First running process whose exe lives under `dirLower` (bounded, launch-time only).
+HANDLE FindProcessInDir(const std::wstring& dirLower) {
+    DWORD pids[2048];
+    DWORD bytes = 0;
+    if (dirLower.size() < 4 || !K32EnumProcesses(pids, sizeof(pids), &bytes)) return nullptr;
+    const DWORD count = bytes / sizeof(DWORD);
+    for (DWORD i = 0; i < count; ++i) {
+        if (!pids[i]) continue;
+        std::wstring path;
+        if (!ProcessImageNameForPid(pids[i], &path)) continue;
+        if (ToLowerCopy(path).compare(0, dirLower.size(), dirLower) == 0) {
+            if (HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pids[i])) return h;
+        }
+    }
+    return nullptr;
+}
+
+DWORD WINAPI WatchProc(void* param) {
+    std::unique_ptr<WatchArgs> args(static_cast<WatchArgs*>(param));
+    if (args->graceOnly) {
+        HANDLE w[2] = {g_stopEvent, args->cancel};
+        if (WaitForMultipleObjects(2, w, FALSE, 30000) == WAIT_TIMEOUT) SetActive(false, args->id);
+        return 0;
+    }
+    HANDLE proc = args->pid ? OpenProcess(SYNCHRONIZE, FALSE, args->pid) : nullptr;
+    if (!proc && !args->installDir.empty()) {
+        for (int i = 0; i < 20 && !proc; ++i) {  // up to 60 s for a launcher to start the game
+            HANDLE w[2] = {g_stopEvent, args->cancel};
+            if (WaitForMultipleObjects(2, w, FALSE, 3000) != WAIT_TIMEOUT) return 0;
+            proc = FindProcessInDir(args->installDir);
+        }
+    }
+    if (proc) {
+        HANDLE w[3] = {g_stopEvent, args->cancel, proc};
+        const DWORD r = WaitForMultipleObjects(3, w, FALSE, INFINITE);
+        CloseHandle(proc);
+        if (r != WAIT_OBJECT_0 + 2) return 0;  // module stopping, or replaced
+    } else {
+        // No process to follow: keep the tab for 10 minutes after the last event.
+        HANDLE w[2] = {g_stopEvent, args->cancel};
+        if (WaitForMultipleObjects(2, w, FALSE, 10 * 60 * 1000) != WAIT_TIMEOUT) return 0;
+    }
+    // Grace period: restarts and launcher hand-offs keep the session.
+    HANDLE w[2] = {g_stopEvent, args->cancel};
+    if (WaitForMultipleObjects(2, w, FALSE, 30000) != WAIT_TIMEOUT) return 0;
+    SetActive(false, args->id);
+    return 0;
+}
+
+// Replaces the watcher thread. newGame: start a new session (new id) for it;
+// nullptr keeps the current session (used by "stop" for its grace period).
+uint64_t LaunchWatcher(const std::wstring* newGame, DWORD pid, std::wstring installDir, bool graceOnly) {
+    if (!g_stopEvent) return 0;
+    installDir = ToLowerCopy(installDir);
+    if (!installDir.empty() && installDir.back() != L'\\') installDir.push_back(L'\\');
+    HANDLE oldThread = nullptr;
+    HANDLE oldCancel = nullptr;
+    uint64_t id = 0;
+    {
+        std::lock_guard lock(g_mutex);
+        if (g_cancel) SetEvent(g_cancel);
+        oldThread = g_thread;
+        oldCancel = g_cancel;
+        g_thread = nullptr;
+        g_cancel = nullptr;
+        if (newGame) {
+            id = ++g_id;
+            g_game = *newGame;
+        } else {
+            id = g_id;
+        }
+    }
+    if (oldThread) {
+        WaitForSingleObject(oldThread, 2000);  // it only waits on handles: exits at once
+        CloseHandle(oldThread);
+    }
+    if (oldCancel) CloseHandle(oldCancel);
+
+    HANDLE cancel = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!cancel) return id;
+    auto* args = new WatchArgs{id, pid, installDir, cancel, graceOnly};
+    HANDLE t = CreateThread(nullptr, 0, WatchProc, args, 0, nullptr);
+    if (!t) delete args;
+    std::lock_guard lock(g_mutex);
+    g_thread = t;
+    g_cancel = cancel;
+    return id;
+}
+
+// Starts (or restarts) the session for `game`. Caller must not hold g_stateMutex.
+void Start(const std::wstring& game, DWORD pid, std::wstring installDir) {
+    const uint64_t id = LaunchWatcher(&game, pid, std::move(installDir), false);
+    if (id) SetActive(true, id);
+}
+
+// Exoplanetes saw the game close: end after the usual 30 s grace.
+void Stop() {
+    if (!g_achievementSessionActive.load()) return;
+    LaunchWatcher(nullptr, 0, std::wstring(), true);
+}
+
+// An unlock arrived. Starts a session for its game if none is running for it,
+// following the foreground game's process when there is one.
+void OnAchievement(const Settings& settings, const std::wstring& game) {
+    {
+        std::lock_guard lock(g_mutex);
+        if (g_achievementSessionActive.load() && (game.empty() || EqualsNoCase(g_game, game))) return;
+    }
+    if (!IsForegroundAppAGame(settings, game)) return;
+    DWORD pid = 0;
+    if (HWND fg = GetForegroundWindow()) GetWindowThreadProcessId(fg, &pid);
+    Start(game, pid, std::wstring());
+}
+
+void Shutdown() {
+    HANDLE t = nullptr;
+    HANDLE c = nullptr;
+    {
+        std::lock_guard lock(g_mutex);
+        if (g_cancel) SetEvent(g_cancel);
+        t = g_thread;
+        c = g_cancel;
+        g_thread = nullptr;
+        g_cancel = nullptr;
+    }
+    if (t) {
+        WaitForSingleObject(t, 3000);
+        CloseHandle(t);
+    }
+    if (c) CloseHandle(c);
+}
+
+std::wstring CurrentGame() {
+    std::lock_guard lock(g_mutex);
+    return g_game;
+}
+
+}  // namespace GameSession
+
+// {"type":"game","state":"start"|"stop","game":"...","pid":123,"installDir":"..."}
+bool HandleGameSessionPayload(const std::string& json) {
+    std::string stateRaw, gameRaw, dirRaw;
+    ExtractJsonStringField(json, "state", &stateRaw);
+    const std::wstring state = JsonStringUnescape(stateRaw);
+    if (EqualsNoCase(state, L"stop")) {
+        GameSession::Stop();
+        return true;
+    }
+    if (!EqualsNoCase(state, L"start")) return false;
+    ExtractJsonStringField(json, "game", &gameRaw);
+    ExtractJsonStringField(json, "installDir", &dirRaw);
+    double pidNum = 0.0;
+    ExtractJsonNumberField(json, "pid", &pidNum);
+    GameSession::Start(JsonStringUnescape(gameRaw),
+                       pidNum > 0.0 && pidNum < 4294967295.0 ? static_cast<DWORD>(pidNum) : 0,
+                       JsonStringUnescape(dirRaw));
+    return true;
+}
+
 bool HandleExternalAchievementPayload(const std::string& json) {
     if (json.empty()) {
         return false;
+    }
+    {
+        // Game start/stop from Exoplanetes: state only, works while hidden too.
+        std::string typeSniff;
+        if (ExtractJsonStringField(json, "type", &typeSniff) &&
+            EqualsNoCase(JsonStringUnescape(typeSniff), L"game")) {
+            return HandleGameSessionPayload(json);
+        }
     }
 
     const Settings settings = GetSettingsCopy();
@@ -11156,6 +12053,16 @@ bool HandleExternalAchievementPayload(const std::string& json) {
     item.durationSec = static_cast<double>(ClampInt(settings.achievementAlertDurationMs, 1500, 15000)) / 1000.0;
     const double now = NowSeconds();
 
+    // Only pop the alert while a game is actually in front. The unlock is still
+    // recorded in the Achievements tab history below; it just doesn't interrupt
+    // you on the desktop, in a browser, in Discord, etc.
+    const bool popupAllowed =
+        !settings.achievementOnlyInGames || IsForegroundAppAGame(settings, item.game);
+
+    // An unlock while a game is in front starts that game's session (shows the
+    // Achievements tab) when Exoplanetes didn't announce the launch.
+    GameSession::OnAchievement(settings, item.game);
+
     // Snapshot metadata before item may be moved into the active/queued slot.
     const bool isUnlockedEvent = item.unlocked;
     const std::wstring coverPathCopy = item.coverPath;
@@ -11239,7 +12146,9 @@ bool HandleExternalAchievementPayload(const std::string& json) {
             g_state.gameArt.lastActivityAt = now;
         }
 
-        if (g_state.achievement.active && sameEntry(g_state.achievement)) {
+        if (!popupAllowed) {
+            // History updated above; no popup, no queue entry.
+        } else if (g_state.achievement.active && sameEntry(g_state.achievement)) {
             if (item.iconPath.empty() ||
                 (item.iconPath == g_state.achievement.iconPath && g_state.achievement.icon)) {
                 item.icon = g_state.achievement.icon;
@@ -11347,7 +12256,9 @@ bool HandleExternalAchievementPayload(const std::string& json) {
     }
 
     if (isUnlockedEvent && isFreshUnlock) {
-        PlayAchievementUnlockSound(settings);
+        if (popupAllowed) {
+            PlayAchievementUnlockSound(settings);
+        }
 
         if (settings.discordEnabled && settings.discordAutoWebhookMilestones &&
             !settings.discordWebhookUrl.empty()) {
@@ -11400,6 +12311,18 @@ bool AdvanceAchievementAfterDismissOrExpiry(double now, bool alertsEnabled) {
         return false;
     }
 
+    // Queued while you were in a game; don't pop it once you've left. It is
+    // already in the Achievements tab history.
+    {
+        const Settings gateSettings = GetSettingsCopy();
+        if (gateSettings.achievementOnlyInGames && !IsForegroundAppAGame(gateSettings, nextAch->game)) {
+            std::lock_guard lock(g_stateMutex);
+            g_achievementQueue.clear();
+            g_state.achievement.queuedCount = 0;
+            return false;
+        }
+    }
+
     if (!nextAch->iconPath.empty() && !nextAch->icon) {
         nextAch->icon = LoadImageFileToPixelsRef(nextAch->iconPath);
     }
@@ -11448,6 +12371,84 @@ std::string WideToUtf8(const std::wstring& w) {
     WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()),
                         out.data(), n, nullptr, nullptr);
     return out;
+}
+
+// ── Attachment thumbnails ────────────────────────────────────────────────
+std::atomic<uint64_t> g_attachTokenCounter{0};
+std::atomic<int> g_attachFetchesInFlight{0};
+
+// Only Discord's own media hosts over https, and only already-encoded ASCII
+// paths: the URL comes from a message, so nothing else is ever fetched.
+bool SplitDiscordMediaUrl(const std::string& url, std::wstring* host, std::wstring* path) {
+    static const char* const kHosts[] = {
+        "media.discordapp.net", "cdn.discordapp.com",
+        "images-ext-1.discordapp.net", "images-ext-2.discordapp.net",
+    };
+    static const std::string kPrefix = "https://";
+    if (url.size() > 2048 || url.compare(0, kPrefix.size(), kPrefix) != 0) return false;
+    const size_t slash = url.find('/', kPrefix.size());
+    if (slash == std::string::npos) return false;
+    const std::string h = url.substr(kPrefix.size(), slash - kPrefix.size());
+    bool hostOk = false;
+    for (const char* k : kHosts) {
+        if (h == k) hostOk = true;
+    }
+    if (!hostOk) return false;
+    const std::string p = url.substr(slash);
+    for (char c : p) {
+        if (static_cast<unsigned char>(c) < 0x21 || static_cast<unsigned char>(c) > 0x7e) return false;
+    }
+    host->assign(h.begin(), h.end());
+    path->assign(p.begin(), p.end());
+    return true;
+}
+
+// Downloads the plugin's resized preview (about 160 px, capped at 512 KB, never
+// the original file) on its own thread, decodes it to at most 160 px and hands
+// it to the alert and Recent messages entries that carry `token`.
+void FetchDiscordAttachmentThumbAsync(const std::string& url, uint64_t token) {
+    std::wstring host, path;
+    if (!SplitDiscordMediaUrl(url, &host, &path)) return;
+    if (g_attachFetchesInFlight.fetch_add(1) >= 2) {  // a burst of images: skip the extras
+        g_attachFetchesInFlight.fetch_sub(1);
+        return;
+    }
+    std::thread([host = std::move(host), path = std::move(path), token]() {
+        PixelsRef thumb;
+        const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        {
+            HttpResult r = HttpGetEx(host.c_str(), path.c_str(), true, L"LiveAlerts/1.0", 512u * 1024u);
+            if (r.ok && r.status == 200 && !r.body.empty()) {
+                std::vector<uint8_t> bytes(r.body.begin(), r.body.end());
+                std::string().swap(r.body);
+                BitmapPixels px;
+                if (DecodeImageBytesToPixels(bytes, &px, false, 160)) {
+                    thumb = PixelsRef(std::move(px));
+                }
+            }
+        }
+        if (SUCCEEDED(co)) CoUninitialize();
+        if (thumb && !g_deepSleeping.load(std::memory_order_acquire)) {
+            std::lock_guard lock(g_stateMutex);
+            bool used = false;
+            for (DiscordRecentMessage& m : g_state.discord.recent) {
+                if (m.attach.token == token) {
+                    m.thumb = thumb;
+                    m.attach.url.clear();
+                    used = true;
+                }
+            }
+            if (g_state.notification.attachToken == token) {
+                g_state.notification.attachThumb = thumb;
+                used = true;
+            }
+            if (used) {
+                g_layoutDirty = true;
+                if (g_hwnd) PostMessageW(g_hwnd, WM_APP_MOUSE_WAKE, 0, 0);  // repaint now, no nudge
+            }
+        }
+        g_attachFetchesInFlight.fetch_sub(1);
+    }).detach();
 }
 
 std::wstring Utf8ToWide(const std::string& s) {
@@ -11506,11 +12507,22 @@ struct DiscordWindowSearch {
     HWND bestHwnd = nullptr;
     bool isPhoenix = false;
     std::wstring title;
+    // Discord closed to the tray keeps its main window, just hidden. Used only
+    // when no visible Discord window exists, so "running" and the unread count
+    // no longer drop out the moment Discord is minimised to the tray.
+    HWND hiddenHwnd = nullptr;
+    bool hiddenIsPhoenix = false;
+    std::wstring hiddenTitle;
+    // pid -> -1 not Discord, 0 Discord, 1 Phoenix; avoids re-opening the same
+    // process for each of its (many, mostly hidden) top-level windows.
+    std::unordered_map<DWORD, int> pidKind;
 };
 
 BOOL CALLBACK FindDiscordWindowProc(HWND hwnd, LPARAM lParam) {
-    if (!IsWindowVisible(hwnd) || hwnd == g_hwnd) return TRUE;
+    if (hwnd == g_hwnd) return TRUE;
     if ((GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) != 0) return TRUE;
+    if (GetWindow(hwnd, GW_OWNER) != nullptr) return TRUE;
+    const bool visible = IsWindowVisible(hwnd) != FALSE;
 
     const int titleLen = GetWindowTextLengthW(hwnd);
     if (titleLen <= 0) return TRUE;
@@ -11519,15 +12531,30 @@ BOOL CALLBACK FindDiscordWindowProc(HWND hwnd, LPARAM lParam) {
     GetWindowThreadProcessId(hwnd, &pid);
     if (!pid) return TRUE;
 
-    std::wstring exe;
-    if (!ProcessImageNameForPid(pid, &exe)) return TRUE;
-
+    auto* res = reinterpret_cast<DiscordWindowSearch*>(lParam);
     bool phoenix = false;
-    if (!IsDiscordProcessImage(exe, &phoenix)) return TRUE;
+    auto kindIt = res->pidKind.find(pid);
+    if (kindIt != res->pidKind.end()) {
+        if (kindIt->second < 0) return TRUE;
+        phoenix = kindIt->second == 1;
+    } else {
+        std::wstring exe;
+        const bool isDiscord = ProcessImageNameForPid(pid, &exe) && IsDiscordProcessImage(exe, &phoenix);
+        res->pidKind[pid] = isDiscord ? (phoenix ? 1 : 0) : -1;
+        if (!isDiscord) return TRUE;
+    }
 
     wchar_t buf[256] = {};
     GetWindowTextW(hwnd, buf, ARRAYSIZE(buf));
-    auto* res = reinterpret_cast<DiscordWindowSearch*>(lParam);
+    if (!visible) {
+        // Only the real main window: its title always mentions Discord.
+        if (!res->hiddenHwnd && wcsstr(buf, L"Discord") != nullptr) {
+            res->hiddenHwnd = hwnd;
+            res->hiddenIsPhoenix = phoenix;
+            res->hiddenTitle = buf;
+        }
+        return TRUE;
+    }
     if (!res->bestHwnd || phoenix) {
         res->bestHwnd = hwnd;
         res->isPhoenix = phoenix;
@@ -11565,6 +12592,21 @@ void ParseWindowTitlePeek(const std::wstring& raw, int* outUnread, std::wstring*
     };
     stripSuffix(L" - Discord Phoenix");
     stripSuffix(L" - Discord");
+    // Newer Discord builds put the app name first: "Discord | #general | Server".
+    // An unread dot ("\u2022 ") can also lead the title.
+    auto stripPrefix = [&](const wchar_t* prefix) {
+        const size_t n = wcslen(prefix);
+        if (s.size() >= n && _wcsnicmp(s.c_str(), prefix, n) == 0) {
+            s.erase(0, n);
+        }
+    };
+    stripPrefix(L"\u2022 ");
+    stripPrefix(L"Discord Phoenix | ");
+    stripPrefix(L"Discord | ");
+    if (_wcsicmp(s.c_str(), L"Discord") == 0 || _wcsicmp(s.c_str(), L"Discord Phoenix") == 0 ||
+        _wcsicmp(s.c_str(), L"Friends") == 0) {
+        s.clear();
+    }
     *outPeek = s;
 }
 
@@ -11616,6 +12658,7 @@ struct CachedDiscordWindow {
     HWND hwnd = nullptr;
     DWORD pid = 0;
     bool isPhoenix = false;
+    bool hidden = false;  // cached window is the tray-hidden main window
     double nextFullScanAt = 0.0;
 };
 
@@ -11625,7 +12668,8 @@ void PollTier1State(const Settings& settings, IMMDeviceEnumerator* cachedEnumera
     const double now = NowSeconds();
     bool hitCache = false;
     if (winCache && winCache->hwnd && !forceWindowScan) {
-        if (IsWindow(winCache->hwnd) && IsWindowVisible(winCache->hwnd) && winCache->hwnd != g_hwnd) {
+        if (IsWindow(winCache->hwnd) && winCache->hwnd != g_hwnd &&
+            (IsWindowVisible(winCache->hwnd) || winCache->hidden)) {
             DWORD pid = 0;
             GetWindowThreadProcessId(winCache->hwnd, &pid);
             if (pid != 0 && pid == winCache->pid) {
@@ -11645,8 +12689,21 @@ void PollTier1State(const Settings& settings, IMMDeviceEnumerator* cachedEnumera
         }
     }
 
+    // A hidden (tray) cached window is re-checked by a full scan every few
+    // seconds so a window that becomes visible again is picked up as primary.
+    if (hitCache && winCache && winCache->hidden && now >= winCache->nextFullScanAt) {
+        hitCache = false;
+        winSearch = DiscordWindowSearch{};
+    }
     if (!hitCache && (!winCache || forceWindowScan || now >= winCache->nextFullScanAt)) {
         EnumWindows(FindDiscordWindowProc, reinterpret_cast<LPARAM>(&winSearch));
+        bool usedHidden = false;
+        if (!winSearch.bestHwnd && winSearch.hiddenHwnd) {
+            winSearch.bestHwnd = winSearch.hiddenHwnd;
+            winSearch.isPhoenix = winSearch.hiddenIsPhoenix;
+            winSearch.title = winSearch.hiddenTitle;
+            usedHidden = true;
+        }
         if (winCache) {
             if (winSearch.bestHwnd) {
                 DWORD pid = 0;
@@ -11654,11 +12711,13 @@ void PollTier1State(const Settings& settings, IMMDeviceEnumerator* cachedEnumera
                 winCache->hwnd = winSearch.bestHwnd;
                 winCache->pid = pid;
                 winCache->isPhoenix = winSearch.isPhoenix;
-                winCache->nextFullScanAt = now + 1.0;
+                winCache->hidden = usedHidden;
+                winCache->nextFullScanAt = now + (usedHidden ? 3.0 : 1.0);
             } else {
                 winCache->hwnd = nullptr;
                 winCache->pid = 0;
                 winCache->isPhoenix = false;
+                winCache->hidden = false;
                 // Back off full desktop window enumeration when Discord isn't open
                 winCache->nextFullScanAt = now + 3.0;
             }
@@ -11732,11 +12791,29 @@ void PollTier1State(const Settings& settings, IMMDeviceEnumerator* cachedEnumera
     d.isPhoenix = isPhoenix || (d.isPhoenix && d.running);
     d.audioActive = audioActive;
     d.micSessionActive = micActive;
+    if (micActive || audioActive) {
+        d.voiceGoneSince = 0.0;
+    } else if (d.localMute || d.localDeaf) {
+        const double nowSec = NowSeconds();
+        if (d.voiceGoneSince <= 0.0) {
+            d.voiceGoneSince = nowSec;
+        } else if (nowSec - d.voiceGoneSince > 15.0) {
+            d.localMute = d.localDeaf = false;  // left the call
+            d.voiceGoneSince = 0.0;
+            g_layoutDirty = true;
+        }
+    }
     d.hasAppVolume = hasVol;
     if (!g_discordVolScrubbing.load(std::memory_order_relaxed)) {
         d.appVolumePercent = volPct;
     }
     d.appMuted = appMuted;
+    if (g_discordActivityAvailable.exchange(d.running, std::memory_order_relaxed) != d.running) {
+        g_layoutDirty = true;  // the Discord activity tab appeared / went away
+    }
+    if (!d.tier3Connected && d.unreadCount != titleUnread) {
+        g_layoutDirty = true;  // collapsed pill shows the count
+    }
     if (!d.tier3Connected) {
         d.unreadCount = titleUnread;
     } else if (titleUnread > d.unreadCount) {
@@ -11803,6 +12880,11 @@ void ToggleDiscordAppMute() {
 void FocusOrLaunchDiscord() {
     DiscordWindowSearch winSearch;
     EnumWindows(FindDiscordWindowProc, reinterpret_cast<LPARAM>(&winSearch));
+    if (!winSearch.bestHwnd && winSearch.hiddenHwnd) {
+        // Closed to the tray: bring the existing window back instead of relaunching.
+        ShowWindow(winSearch.hiddenHwnd, SW_SHOW);
+        winSearch.bestHwnd = winSearch.hiddenHwnd;
+    }
     if (winSearch.bestHwnd) {
         if (IsIconic(winSearch.bestHwnd)) {
             ShowWindow(winSearch.bestHwnd, SW_RESTORE);
@@ -11895,34 +12977,88 @@ void QueueBridgeCommand(const std::string& jsonCmd) {
     }
 }
 
+// Sends a Discord shortcut so it lands in Discord. Discord's own Ctrl+Shift+M /
+// Ctrl+Shift+D only work while its window has focus, and Sunbird gives plugins
+// no voice API, so: focus the Discord window for a moment, send the keys, then
+// hand focus back. If Discord is closed to the tray the keys are sent as-is,
+// which works when they are set as global keybinds in Discord.
+// Returns false when the keys could only be sent without focusing Discord.
+bool SendKeybindToDiscord(const std::wstring& combo) {
+    DiscordWindowSearch winSearch;
+    EnumWindows(FindDiscordWindowProc, reinterpret_cast<LPARAM>(&winSearch));
+    HWND target = winSearch.bestHwnd;
+    if (!target) {
+        SendKeybindCombo(combo);
+        return false;
+    }
+
+    HWND prev = GetForegroundWindow();
+    const bool alreadyFocused = (prev == target);
+    if (!alreadyFocused) {
+        if (IsIconic(target)) {
+            // Restoring a minimised window would be visible; send unfocused instead.
+            SendKeybindCombo(combo);
+            return false;
+        }
+        if (!SetForegroundWindow(target)) {
+            // Borrow the foreground thread's input state, then retry.
+            const DWORD fgThread = prev ? GetWindowThreadProcessId(prev, nullptr) : 0;
+            const DWORD me = GetCurrentThreadId();
+            if (fgThread && fgThread != me && AttachThreadInput(me, fgThread, TRUE)) {
+                SetForegroundWindow(target);
+                AttachThreadInput(me, fgThread, FALSE);
+            }
+        }
+        for (int i = 0; i < 15 && GetForegroundWindow() != target; ++i) {
+            Sleep(10);
+        }
+    }
+    const bool focused = GetForegroundWindow() == target;
+    SendKeybindCombo(combo);
+    if (!alreadyFocused && focused) {
+        Sleep(80);  // let Discord read the keys before focus moves away
+        if (prev && IsWindow(prev)) {
+            SetForegroundWindow(prev);
+        }
+    }
+    return focused;
+}
+
+void RunDiscordKeybindAsync(std::wstring combo) {
+    if (combo.empty()) return;
+    std::thread([combo = std::move(combo)]() {
+        if (!SendKeybindToDiscord(combo)) {
+            std::lock_guard lock(g_stateMutex);
+            g_state.discord.statusNotice = L"Open Discord, or set this as a global keybind in Discord";
+            g_state.discord.statusNoticeExpiresAt = NowSeconds() + 4.0;
+            g_layoutDirty = true;
+        }
+    }).detach();
+}
+
 void TriggerMuteAction(const Settings& settings) {
-    bool useBridge = false;
     {
         std::lock_guard lock(g_stateMutex);
-        useBridge = settings.discordTier3BridgeEnabled && g_state.discord.tier3Connected;
+        DiscordSnapshot& d = g_state.discord;
+        // Same as Discord: unmuting while deafened also undeafens.
+        if (d.localDeaf) {
+            d.localDeaf = false;
+            d.localMute = false;
+        } else {
+            d.localMute = !d.localMute;
+        }
+        g_layoutDirty = true;
     }
-    if (useBridge) {
-        QueueBridgeCommand("{\"cmd\":\"toggle_mute\"}");
-        return;
-    }
-    if (settings.discordQuickKeybinds) {
-        SendKeybindCombo(settings.discordMuteKeybind);
-    }
+    RunDiscordKeybindAsync(settings.discordMuteKeybind);
 }
 
 void TriggerDeafenAction(const Settings& settings) {
-    bool useBridge = false;
     {
         std::lock_guard lock(g_stateMutex);
-        useBridge = settings.discordTier3BridgeEnabled && g_state.discord.tier3Connected;
+        g_state.discord.localDeaf = !g_state.discord.localDeaf;
+        g_layoutDirty = true;
     }
-    if (useBridge) {
-        QueueBridgeCommand("{\"cmd\":\"toggle_deafen\"}");
-        return;
-    }
-    if (settings.discordQuickKeybinds) {
-        SendKeybindCombo(settings.discordDeafenKeybind);
-    }
+    RunDiscordKeybindAsync(settings.discordDeafenKeybind);
 }
 
 void SendWebhookMessageAsync(std::wstring text) {
@@ -12081,12 +13217,19 @@ void HandleBridgePayload(const std::string& json) {
     std::string typeRaw;
     if (!ExtractJsonStringField(json, "type", &typeRaw)) return;
     const std::wstring type = JsonStringUnescape(typeRaw);
-    if (EqualsNoCase(type, L"achievement")) {
+    if (EqualsNoCase(type, L"achievement") || EqualsNoCase(type, L"game")) {
         HandleExternalAchievementPayload(json);
         return;
     }
     const Settings settings = GetSettingsCopy();
     bool nudgeCall = false;
+
+    // Loaded once, outside the state lock (icon lookup touches the shell).
+    PixelsRef discordIcon;
+    if (type == L"unread") {
+        // Sunbird plugins only run inside Discord Phoenix.
+        discordIcon = FindDiscordAppIcon(true, 64);
+    }
 
     {
         std::lock_guard lock(g_stateMutex);
@@ -12164,11 +13307,12 @@ void HandleBridgePayload(const std::string& json) {
                 nudgeCall = true;
             }
         } else if (type == L"unread") {
+            const int prevCount = d.unreadCount;
             double countVal = 0.0;
             if (ExtractJsonNumberField(json, "count", &countVal)) {
                 d.unreadCount = std::max(0, static_cast<int>(countVal));
             }
-            std::string authorRaw, chRaw, prevRaw;
+            std::string authorRaw, chRaw, prevRaw, guildRaw;
             if (ExtractJsonStringField(json, "lastAuthor", &authorRaw)) {
                 d.unreadAuthor = JsonStringUnescape(authorRaw);
             }
@@ -12176,7 +13320,94 @@ void HandleBridgePayload(const std::string& json) {
                 d.unreadChannel = JsonStringUnescape(chRaw);
             }
             if (ExtractJsonStringField(json, "preview", &prevRaw)) {
-                d.unreadPreview = JsonStringUnescape(prevRaw);
+                d.unreadPreview = FlattenMessageLines(JsonStringUnescape(prevRaw));
+            }
+            std::wstring guild;
+            if (ExtractJsonStringField(json, "guildName", &guildRaw)) {
+                guild = JsonStringUnescape(guildRaw);
+            }
+
+            // A new DM / mention: record it and pop an alert. Before, bridge
+            // messages only updated the Discord card, so whether you saw an
+            // alert depended entirely on Windows also showing Discord's toast
+            // (which Discord skips when it thinks you're active, or while
+            // Focus Assist / DND is on in Discord itself).
+            // Bridge v2 marks fresh messages with "isNew"; older bridges only bumped the count.
+            bool isNewFlag = false;
+            ExtractJsonBoolField(json, "isNew", &isNewFlag);
+            const bool isNewMessage = (isNewFlag || d.unreadCount > prevCount) && !d.unreadPreview.empty();
+            if (isNewMessage && settings.discordTier3UnreadMentions) {
+                const double nowSec = NowSeconds();
+                std::wstring where = d.unreadChannel;
+                if (!guild.empty()) {
+                    where = where.empty() ? guild : (where + L", " + guild);
+                }
+                // First attachment (plugin 2.3+): flat "attach*" fields.
+                DiscordAttachment attach;
+                {
+                    std::string kindRaw, nameRaw, urlRaw;
+                    if (ExtractJsonStringField(json, "attachKind", &kindRaw)) {
+                        const std::wstring kind = JsonStringUnescape(kindRaw);
+                        attach.kind = kind == L"image" ? 1 : (kind == L"video" ? 2 : (kind == L"file" ? 3 : 0));
+                    }
+                    if (attach.kind != 0) {
+                        if (ExtractJsonStringField(json, "attachName", &nameRaw)) {
+                            attach.name = JsonStringUnescape(nameRaw);
+                            if (attach.name.size() > 80) attach.name.resize(80);
+                        }
+                        ExtractJsonNumberField(json, "attachSize", &attach.size);
+                        ExtractJsonBoolField(json, "attachSpoiler", &attach.spoiler);
+                        bool isDm = false;
+                        ExtractJsonBoolField(json, "isDm", &isDm);
+                        const int mode = settings.discordAttachmentPreviews;
+                        const bool allowed = (attach.kind == 1 || attach.kind == 2) && !attach.spoiler &&
+                                             (mode == 2 || (mode == 1 && isDm));
+                        if (allowed && ExtractJsonStringField(json, "attachUrl", &urlRaw) && !urlRaw.empty()) {
+                            const std::wstring wurl = JsonStringUnescape(urlRaw);
+                            attach.url = WideToUtf8(wurl);
+                            attach.token = ++g_attachTokenCounter;
+                        }
+                    }
+                }
+                PushDiscordRecent(d, d.unreadAuthor, where, d.unreadPreview, nowSec,
+                                  attach.kind != 0 ? &attach : nullptr);
+
+                bool discordForeground = false;
+                if (HWND fgw = GetForegroundWindow()) {
+                    DWORD fgPid = 0;
+                    GetWindowThreadProcessId(fgw, &fgPid);
+                    std::wstring fgExe;
+                    discordForeground = fgPid && ProcessImageNameForPid(fgPid, &fgExe) &&
+                                        IsDiscordProcessImage(fgExe);
+                }
+                const bool dndBlocked = settings.notificationRespectDnD && g_isDnDActive.load();
+                if (!discordForeground && !dndBlocked) {
+                    NotificationSnapshot n;
+                    n.active = true;
+                    n.isDiscord = settings.discordNotificationHighlight;
+                    n.app = d.isPhoenix ? L"Discord Phoenix" : L"Discord";
+                    n.header = d.unreadAuthor;
+                    n.body = d.unreadPreview;
+                    n.title = d.unreadAuthor.empty() ? std::wstring(L"Discord") : d.unreadAuthor;
+                    if (!where.empty()) n.title += L" (" + where + L")";
+                    n.title += L" - " + FlattenMessageLines(d.unreadPreview);
+                    if (n.title.size() > kDiscordPreviewMax) {
+                        n.title.resize(kDiscordPreviewMax);
+                        n.title += L"...";
+                    }
+                    n.icon = discordIcon;
+                    n.expiresAt = nowSec + DiscordAlertSeconds(n.title);
+                    n.attachKind = attach.kind;
+                    n.attachSpoiler = attach.spoiler;
+                    n.attachToken = attach.token;
+                    g_state.notification = std::move(n);
+                    d.lastBridgeAlertAt = nowSec;
+                    d.lastBridgeAlertAuthor = d.unreadAuthor;
+                    nudgeCall = true;
+                }
+                if (!attach.url.empty() && attach.token != 0) {
+                    FetchDiscordAttachmentThumbAsync(attach.url, attach.token);
+                }
             }
         }
     }
@@ -12796,7 +14027,8 @@ DWORD WINAPI DiscordThreadProc(void*) {
         bridge.PollAndFlush();
 
         const bool discordTabOpen =
-            (NormalizedTabIndex(settings) == DiscordTabIndex(settings));
+            (NormalizedTabIndex(settings) == DiscordTabIndex(settings)) ||
+            (NormalizedTabIndex(settings) == DiscordActivityTabIndex(settings));
         const bool forced = DiscordModule::g_forceRefresh.exchange(false, std::memory_order_acq_rel);
         if (forced || now >= nextTier1Poll) {
             if (!cachedEnumerator) {
@@ -14677,18 +15909,19 @@ void ShowContextMenu(HWND hwnd, POINT screenPoint) {
             ds = g_state.discord;
         }
         const bool tier3Ready = g_settings.discordTier3BridgeEnabled && ds.tier3Connected;
-        const bool canKeybind = g_settings.discordQuickKeybinds || tier3Ready;
+        (void)tier3Ready;
+        const bool canKeybind = g_settings.discordQuickKeybinds && ds.running;
         HMENU discordMenu = CreatePopupMenu();
         AppendMenuW(discordMenu, MF_STRING, 70,
                     ds.running ? (ds.isPhoenix ? L"Focus Discord Phoenix" : L"Focus Discord")
                                : L"Launch Discord");
         AppendMenuW(discordMenu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(discordMenu,
-                    MF_STRING | ((tier3Ready && ds.selfMute) ? MF_CHECKED : 0) |
+                    MF_STRING | ((ds.localMute || ds.localDeaf) ? MF_CHECKED : 0) |
                         (canKeybind ? 0 : (MF_GRAYED | MF_DISABLED)),
                     71, L"Toggle Mic Mute");
         AppendMenuW(discordMenu,
-                    MF_STRING | ((tier3Ready && ds.selfDeaf) ? MF_CHECKED : 0) |
+                    MF_STRING | (ds.localDeaf ? MF_CHECKED : 0) |
                         (canKeybind ? 0 : (MF_GRAYED | MF_DISABLED)),
                     72, L"Toggle Deafen");
         AppendMenuW(discordMenu,
@@ -14704,9 +15937,12 @@ void ShowContextMenu(HWND hwnd, POINT screenPoint) {
                     MF_STRING | ((g_settings.discordDashboardTab && DiscordTabIndex(g_settings) >= 0)
                                      ? 0 : (MF_GRAYED | MF_DISABLED)),
                     75, L"Jump to Discord Tab");
+        if (DiscordActivityTabIndex(g_settings) >= 0) {
+            AppendMenuW(discordMenu, MF_STRING, 77, L"Jump to Discord Activity");
+        }
         AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(discordMenu), L"Discord");
     }
-    if (g_settings.achievementAlertsEnabled && g_settings.achievementDashboardTab &&
+    if (AchievementTabShown(g_settings) &&
         AchievementsTabIndex(g_settings) >= 0) {
         size_t achCount = 0;
         {
@@ -14718,8 +15954,14 @@ void ShowContextMenu(HWND hwnd, POINT screenPoint) {
             : std::wstring(L"Jump to Achievements Tab");
         AppendMenuW(menu, MF_STRING, 76, achLabel.c_str());
     }
+    if (g_settings.realGameFps && EtwFps::g_accessDenied.load(std::memory_order_relaxed)) {
+        AppendMenuW(menu, MF_STRING, 80, L"Enable real game FPS (admin prompt, then sign out)");
+    }
     AppendMenuW(menu, MF_STRING, 2, L"Pin expanded");
-    AppendMenuW(menu, MF_STRING, 3, g_gameOverlayPinned.load() ? L"Hide game overlay" : L"Show game overlay");
+    AppendMenuW(menu, MF_STRING | (g_hwMonitorOff.load() ? 0 : MF_CHECKED), 81, L"Hardware monitor");
+    if (!g_hwMonitorOff.load()) {
+        AppendMenuW(menu, MF_STRING, 3, GameOverlayVisible(g_settings) ? L"Hide game overlay" : L"Show game overlay");
+    }
     {
         // g_settings already reflects any right-click override, so it is the
         // source of truth for which style is active.
@@ -14857,11 +16099,12 @@ void ShowContextMenu(HWND hwnd, POINT screenPoint) {
             break;
         }
         case 3: {
-            const bool nextVal = !g_gameOverlayPinned.load();
-            g_gameOverlayPinned.store(nextVal);
-            Wh_SetIntValue(L"GameOverlayPinned", nextVal ? 1 : 0);
+            ToggleGameOverlayVisible();
             break;
         }
+        case 81:
+            ToggleHardwareMonitorPower();
+            break;
         case 4:
             g_pillOpacityOverride.store(100);
             Wh_SetIntValue(L"PillOpacityOverride", 100);
@@ -15082,6 +16325,15 @@ void ShowContextMenu(HWND hwnd, POINT screenPoint) {
             }
             break;
         }
+        case 77: {
+            const int tab = DiscordActivityTabIndex(GetSettingsCopy());
+            if (tab >= 0) {
+                g_idleTab = tab;
+                g_clickExpanded = true;
+                g_layoutDirty = true;
+            }
+            break;
+        }
         case 76: {
             const int tab = AchievementsTabIndex(GetSettingsCopy());
             if (tab >= 0) {
@@ -15089,6 +16341,20 @@ void ShowContextMenu(HWND hwnd, POINT screenPoint) {
                 g_clickExpanded = true;
                 g_layoutDirty = true;
             }
+            break;
+        }
+        case 80: {
+            EtwFps::RequestEtwPermission();
+            {
+                std::lock_guard lock(g_stateMutex);
+                g_state.notification = NotificationSnapshot{};
+                g_state.notification.active = true;
+                g_state.notification.app = L"Live Alerts";
+                g_state.notification.title =
+                    L"Approve the admin prompt, then sign out and back in to turn on game FPS";
+                g_state.notification.expiresAt = NowSeconds() + 7.0;
+            }
+            TriggerNudge();
             break;
         }
         case 42:
@@ -15181,6 +16447,7 @@ struct MarqueeLayoutCache {
     ComPtr<IDWriteTextLayout> layout;
     DWRITE_TEXT_METRICS metrics{};
     bool overflows = false;
+    double startedAt = 0.0;  // when this text first appeared (fromStart marquees)
 };
 
 // Measured geometry of the collapsed idle strip, produced by
@@ -15188,6 +16455,9 @@ struct MarqueeLayoutCache {
 // island; DrawIdleDashboard uses the per-slot widths to place the clock, divider
 // and weather reading inside it.
 struct IdleStripMetrics {
+    float discordWidth = 0.0f;   // Discord badge (+ count / voice text) in front of the clock
+    bool hasDiscord = false;
+    std::wstring discordLabel;
     float clockWidth = 0.0f;
     float weatherWidth = 0.0f;
     bool hasWeather = false;
@@ -15398,7 +16668,7 @@ class Renderer {
         settingsOpacity_ = settings.pillOpacity;
 
         const bool gameMetricsPresent = primary.kind == IslandKind::Idle &&
-            (settings.gameOverlay || g_gameOverlayPinned.load());
+            GameOverlayVisible(settings);
         // True while the island is collapsing to nothing (auto-hide / fullscreen).
         islandHiding_ = primary.width < 1.0f && primary.height < 1.0f && !secondary;
 
@@ -15510,6 +16780,12 @@ class Renderer {
 
         artBitmap_.Reset();
         notificationIconBitmap_.Reset();
+        notificationAttachBitmap_.Reset();
+        notificationAttachGeneration_ = 0;
+        for (size_t i = 0; i < recentThumbBitmaps_.size(); ++i) {
+            recentThumbBitmaps_[i].Reset();
+            recentThumbGenerations_[i] = 0;
+        }
         achievementIconBitmap_.Reset();
         achievementCoverBitmap_.Reset();
         gameBadgeBitmap_.Reset();
@@ -15639,6 +16915,17 @@ class Renderer {
         metrics.clockWidth =
             MeasureTextWidthCached(WidestDigitForm(clock), fmt, idleClockWidthCache_);
 
+        metrics.hasDiscord = settings.discordEnabled && settings.discordCollapsedInfo &&
+                             state.discord.running;
+        if (metrics.hasDiscord) {
+            metrics.discordLabel = DiscordPillLabel(state.discord);
+            metrics.discordWidth = IdleStripLayout::kDiscordGlyphBox;
+            if (!metrics.discordLabel.empty()) {
+                metrics.discordWidth += IdleStripLayout::kDiscordTextGap +
+                    MeasureTextWidthCached(metrics.discordLabel, fmt, idleDiscordWidthCache_);
+            }
+        }
+
         metrics.hasWeather = settings.weather;
         if (metrics.hasWeather) {
             // Mirrors the label DrawIdleDashboard builds, including the no-data
@@ -15662,6 +16949,10 @@ class Renderer {
             (state.system.cameraActive && settings.privacyDots && settings.privacyDotsCam);
 
         float total = IdleStripLayout::kPadX * 2.0f + metrics.clockWidth;
+        if (metrics.hasDiscord) {
+            total += metrics.discordWidth + IdleStripLayout::kSlotGap * 2.0f +
+                     IdleStripLayout::kDividerWidth;
+        }
         if (metrics.hasWeather) {
             total += IdleStripLayout::kSlotGap * 2.0f + IdleStripLayout::kDividerWidth +
                      metrics.weatherWidth;
@@ -15716,6 +17007,7 @@ class Renderer {
     };
     TextWidthCache idleClockWidthCache_;
     TextWidthCache idleWeatherWidthCache_;
+    TextWidthCache idleDiscordWidthCache_;
 
     float MeasureTextWidthCached(const std::wstring& text, IDWriteTextFormat* fmt,
                                  TextWidthCache& cache) {
@@ -16655,7 +17947,7 @@ class Renderer {
         }
 
         // ── Bottom Action Pill Row ───────────────────────────────────────────
-        const bool showKeybinds = settings.discordQuickKeybinds || tier3Voice;
+        const bool showKeybinds = DiscordVoiceControlsAvailable(settings, d);
         const bool showWebhook = settings.discordWebhookQuickSend && !settings.discordWebhookUrl.empty();
         D2D1_RECT_F muteRaw{}, deafRaw{}, hookRaw{};
         DiscordActionButtonRects(w, showKeybinds, showWebhook, &muteRaw, &deafRaw, &hookRaw);
@@ -16696,14 +17988,204 @@ class Renderer {
         };
 
         if (showKeybinds) {
-            drawActionBtn(muteRaw, 2, (tier3Voice && d.selfMute) ? Loc(L"Muted") : Loc(L"Mute"),
-                          tier3Voice && d.selfMute, false);
-            drawActionBtn(deafRaw, 3, (tier3Voice && d.selfDeaf) ? Loc(L"Deafened") : Loc(L"Deafen"),
-                          tier3Voice && d.selfDeaf, false);
+            // Deafened implies muted, like in Discord.
+            const bool isDeaf = d.localDeaf;
+            const bool isMuted = d.localMute || d.localDeaf;
+            drawActionBtn(muteRaw, 2, isMuted ? Loc(L"Muted") : Loc(L"Mute"), isMuted, false);
+            drawActionBtn(deafRaw, 3, isDeaf ? Loc(L"Deafened") : Loc(L"Deafen"), isDeaf, false);
         }
         if (showWebhook) {
             drawActionBtn(hookRaw, 5, Loc(L"Send Clip"), false, true);
         }
+        textBrush_->SetOpacity(0.96f);
+        mutedBrush_->SetOpacity(0.65f);
+    }
+
+    // Second Discord tab, shown while Discord is running: recent DMs/mentions
+    // (from Windows toasts and the Sunbird bridge), the channel you're viewing,
+    // and a voice summary. A click anywhere on it focuses Discord.
+    void DrawDiscordActivityDashboard(const SharedState& state, D2D1_RECT_F rect,
+                                      const Settings& settings, double now) {
+        (void)settings;
+        const float w = rect.right - rect.left;
+        const float h = rect.bottom - rect.top;
+        if (h <= MediaLayout::kExpandedMinHeight || w < 140.0f || !smallTextFormat_) return;
+
+        const DiscordSnapshot& d = state.discord;
+        const D2D1_COLOR_F blurple = D2D1::ColorF(0.345f, 0.396f, 0.949f, 1.0f);
+        const D2D1_COLOR_F emerald = D2D1::ColorF(0.231f, 0.647f, 0.365f, 1.0f);
+        const float padX = DiscordLayout::kPadX;
+
+        const DWRITE_WORD_WRAPPING oldWrap = smallTextFormat_->GetWordWrapping();
+        smallTextFormat_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        smallTextFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+
+        // ── Header ──────────────────────────────────────────────────────────
+        const float badgeSz = 18.0f;
+        const D2D1_RECT_F badgeR = D2D1::RectF(
+            rect.left + padX,
+            rect.top + DiscordLayout::kHeaderTop + (DiscordLayout::kHeaderH - badgeSz) * 0.5f,
+            rect.left + padX + badgeSz,
+            rect.top + DiscordLayout::kHeaderTop + (DiscordLayout::kHeaderH + badgeSz) * 0.5f);
+        if (ID2D1SolidColorBrush* bBrush = AcquireBrush(WithAlpha(blurple, 0.95f * settingsOpacity_))) {
+            target_->FillRoundedRectangle(D2D1::RoundedRect(badgeR, 6.0f, 6.0f), bBrush);
+        }
+        if (ID2D1SolidColorBrush* whiteBrush = AcquireBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.96f * settingsOpacity_))) {
+            DrawDiscordGlyph(D2D1::Point2F((badgeR.left + badgeR.right) * 0.5f, (badgeR.top + badgeR.bottom) * 0.5f),
+                             badgeSz * 0.78f, whiteBrush);
+        }
+
+        std::wstring header = Loc(L"Recent messages");
+        if (d.unreadCount > 0) {
+            header += L"  (" + std::to_wstring(d.unreadCount) + L" " + Loc(L"unread") + L")";
+        }
+        std::wstring voice;
+        if (d.tier3Connected && d.voiceConnected) {
+            voice = (d.voiceChannel.empty() ? std::wstring(L"Voice") : d.voiceChannel) +
+                    L" \u00b7 " + std::to_wstring(d.members.size());
+        } else if (d.micSessionActive) {
+            voice = Loc(L"Voice live");
+        }
+        const float hdrTop = rect.top + DiscordLayout::kHeaderTop;
+        const float hdrBottom = hdrTop + DiscordLayout::kHeaderH;
+        const float voiceW = voice.empty() ? 0.0f : 120.0f;
+        if (boldTextFormat_) {
+            boldTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            boldTextFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            textBrush_->SetOpacity(0.96f);
+            target_->DrawTextW(header.c_str(), static_cast<UINT32>(header.size()), boldTextFormat_.Get(),
+                               D2D1::RectF(badgeR.right + 8.0f, hdrTop, rect.right - padX - voiceW - 6.0f, hdrBottom),
+                               textBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            boldTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
+        if (!voice.empty()) {
+            smallTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+            if (ID2D1SolidColorBrush* vInk = AcquireBrush(WithAlpha(emerald, 0.98f * settingsOpacity_))) {
+                target_->DrawTextW(voice.c_str(), static_cast<UINT32>(voice.size()), smallTextFormat_.Get(),
+                                   D2D1::RectF(rect.right - padX - voiceW, hdrTop, rect.right - padX, hdrBottom),
+                                   vInk, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            }
+            smallTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+        }
+
+        // ── Channel you're viewing ──────────────────────────────────────────
+        float listTop = rect.top + 42.0f;
+        if (!d.windowPeek.empty()) {
+            const std::wstring viewing = std::wstring(Loc(L"Viewing")) + L": " + d.windowPeek;
+            smallTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            mutedBrush_->SetOpacity(0.80f);
+            target_->DrawTextW(viewing.c_str(), static_cast<UINT32>(viewing.size()), smallTextFormat_.Get(),
+                               D2D1::RectF(rect.left + padX, listTop, rect.right - padX, listTop + 16.0f),
+                               mutedBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            listTop += 20.0f;
+        }
+
+        // ── Recent messages ─────────────────────────────────────────────────
+        constexpr float kHeadH = 18.0f;   // author line
+        constexpr float kLineH = 16.0f;   // one preview line
+        const float rowGap = 4.0f;
+        const float listBottom = rect.top + MediaLayout::kExpandedHeight - 8.0f;
+        smallTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+        const int rows = (listBottom - listTop >= kHeadH + kLineH + 2.0f)
+            ? static_cast<int>(d.recent.size()) : 0;
+        if (rows == 0) {
+            mutedBrush_->SetOpacity(0.65f);
+            const wchar_t* emptyTxt = Loc(L"New DMs and mentions will show up here");
+            smallTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            target_->DrawTextW(emptyTxt, static_cast<UINT32>(wcslen(emptyTxt)), smallTextFormat_.Get(),
+                               D2D1::RectF(rect.left + padX, listTop, rect.right - padX, listTop + 40.0f),
+                               mutedBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            smallTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+        }
+        float top = listTop;
+        for (int i = 0; i < rows; ++i) {
+            const DiscordRecentMessage& m = d.recent[static_cast<size_t>(i)];
+            // An attachment gets a thumbnail box on the right; text ends before it.
+            const bool hasAttach = m.attach.kind != 0;
+            constexpr float kThumbSz = 44.0f;
+            const float innerW = (rect.right - padX - 10.0f) - (rect.left + padX + 10.0f) -
+                                 (hasAttach ? kThumbSz + 8.0f : 0.0f);
+
+            // Preview wraps to at most two lines, ending in "..." if longer.
+            ComPtr<IDWriteTextLayout> previewLayout;
+            float previewH = kLineH;
+            if (dwriteFactory_ && !m.preview.empty() &&
+                SUCCEEDED(dwriteFactory_->CreateTextLayout(m.preview.c_str(), static_cast<UINT32>(m.preview.size()),
+                                                           smallTextFormat_.Get(), std::max(1.0f, innerW),
+                                                           kLineH * 2.0f, &previewLayout)) &&
+                previewLayout) {
+                previewLayout->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+                previewLayout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                previewLayout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+                ComPtr<IDWriteInlineObject> sign;
+                if (SUCCEEDED(dwriteFactory_->CreateEllipsisTrimmingSign(previewLayout.Get(), &sign)) && sign) {
+                    DWRITE_TRIMMING trimming = {DWRITE_TRIMMING_GRANULARITY_WORD, 0, 0};
+                    previewLayout->SetTrimming(&trimming, sign.Get());
+                }
+                DWRITE_TEXT_METRICS pm{};
+                if (SUCCEEDED(previewLayout->GetMetrics(&pm)) && pm.lineCount > 1) {
+                    previewH = kLineH * 2.0f;
+                }
+            }
+            if (hasAttach) previewH = kLineH * 2.0f;  // room for the thumbnail
+            float rowH = kHeadH + previewH + 2.0f;
+            if (top + rowH > listBottom) {
+                if (previewH > kLineH && top + kHeadH + kLineH + 2.0f <= listBottom) {
+                    previewH = kLineH;  // squeeze the last row to one line
+                    rowH = kHeadH + previewH + 2.0f;
+                } else {
+                    break;
+                }
+            }
+            const D2D1_RECT_F rowR = D2D1::RectF(rect.left + padX, top, rect.right - padX, top + rowH);
+            top += rowH + rowGap;
+            DrawCard(rowR, 8.0f, i == 0 && (now - m.at) < 30.0);
+
+            wchar_t ago[16] = {};
+            const double age = std::max(0.0, now - m.at);
+            if (age < 60.0) wcscpy_s(ago, Loc(L"now"));
+            else if (age < 3600.0) swprintf_s(ago, L"%dm", static_cast<int>(age / 60.0));
+            else swprintf_s(ago, L"%dh", static_cast<int>(age / 3600.0));
+
+            std::wstring line1 = m.author.empty() ? std::wstring(L"Discord") : m.author;
+            if (!m.channel.empty()) line1 += L"  \u00b7  " + m.channel;
+
+            const float innerL = rowR.left + 10.0f;
+            float innerR = rowR.right - 10.0f;
+            const float rowTop = rowR.top;
+            if (hasAttach) {
+                const float sz = std::min(kThumbSz, rowH - 8.0f);
+                const D2D1_RECT_F box = D2D1::RectF(rowR.right - 6.0f - sz, rowTop + (rowH - sz) * 0.5f,
+                                                    rowR.right - 6.0f, rowTop + (rowH + sz) * 0.5f);
+                const size_t slot = static_cast<size_t>(i) % recentThumbBitmaps_.size();
+                DrawDiscordAttachBox(box, m.attach.kind, m.attach.spoiler, m.thumb,
+                                     recentThumbBitmaps_[slot], recentThumbGenerations_[slot]);
+                innerR = box.left - 8.0f;
+            }
+            textBrush_->SetOpacity(0.95f);
+            target_->DrawTextW(line1.c_str(), static_cast<UINT32>(line1.size()), smallTextFormat_.Get(),
+                               D2D1::RectF(innerL, rowTop + 2.0f, innerR - 34.0f, rowTop + kHeadH),
+                               textBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            smallTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+            mutedBrush_->SetOpacity(0.70f);
+            target_->DrawTextW(ago, static_cast<UINT32>(wcslen(ago)), smallTextFormat_.Get(),
+                               D2D1::RectF(innerR - 34.0f, rowTop + 2.0f, innerR, rowTop + kHeadH),
+                               mutedBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            smallTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            mutedBrush_->SetOpacity(0.82f);
+            const D2D1_RECT_F previewR = D2D1::RectF(innerL, rowTop + kHeadH, innerR, rowTop + kHeadH + previewH);
+            if (previewLayout) {
+                if (previewH <= kLineH) previewLayout->SetMaxHeight(kLineH);
+                target_->PushAxisAlignedClip(previewR, D2D1_ANTIALIAS_MODE_ALIASED);
+                target_->DrawTextLayout(D2D1::Point2F(previewR.left, previewR.top), previewLayout.Get(),
+                                        mutedBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE);
+                target_->PopAxisAlignedClip();
+            }
+        }
+
+        smallTextFormat_->SetWordWrapping(oldWrap);
+        smallTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+        smallTextFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
         textBrush_->SetOpacity(0.96f);
         mutedBrush_->SetOpacity(0.65f);
     }
@@ -17207,224 +18689,6 @@ class Renderer {
             case 179: case 182: case 185: case 227: case 230: case 317: case 320: case 323: case 326: case 329: case 332: case 335: case 338: case 350: case 362: case 365: case 368: case 371: icon = L"❄️"; break;
             default: icon = L"🌡️"; break;
         }
-    }
-
-    static int GetDaysInMonth(int year, int month) {
-        if (month == 2) {
-            bool leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
-            return leap ? 29 : 28;
-        }
-        if (month == 4 || month == 6 || month == 9 || month == 11) return 30;
-        return 31;
-    }
-
-    static int GetDayOfWeek(int year, int month, int day) {
-        if (month < 3) { month += 12; year -= 1; }
-        int k = year % 100;
-        int j = year / 100;
-        int h = (day + 13 * (month + 1) / 5 + k + k / 4 + j / 4 + 5 * j) % 7;
-        return (h + 6) % 7;
-    }
-
-
-
-    void DrawCalendarDashboard(const SharedState& state, D2D1_RECT_F rect, const Settings& settings, double now, float scale, SYSTEMTIME& local) {
-        (void)state;
-        (void)now;
-
-        // ── Hero column ──────────────────────────────────────────────────────
-        // Today's date as an editorial block: month over a large day figure over
-        // the weekday. Uses the shared DrawCard so it matches every other panel
-        // instead of being a one-off translucent slab.
-        const D2D1_RECT_F hero = D2D1::RectF(rect.left + 22.0f * scale, rect.top + 16.0f * scale,
-                                             rect.left + 115.0f * scale, rect.bottom - 20.0f * scale);
-        DrawCard(hero, 12.0f * scale);
-
-        // The accent is the album-art / system accent like everywhere else. This
-        // used to fall back to a hardcoded red (#D94A38) whenever the mode wasn't
-        // "System", which was the one colour in the whole island that answered to
-        // nothing -- it clashed with the accent on every other surface.
-        D2D1_COLOR_F accentColor = (settings.calendarAccent == CalendarAccentMode::System)
-            ? GetSystemAccentColor()
-            : material_.accent;
-        accentColor.a = 0.95f * settingsOpacity_;
-
-        ID2D1SolidColorBrush* accent = AcquireBrush(accentColor);
-
-        if (calendarCachedDate_.wYear != local.wYear || calendarCachedDate_.wMonth != local.wMonth ||
-            calendarCachedDate_.wDay != local.wDay ||
-            calendarCachedFirstDaySetting_ != settings.firstDayOfWeek) {
-            wchar_t monthNameBuf[32] = {};
-            GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, 0, &local, L"MMMM", monthNameBuf, ARRAYSIZE(monthNameBuf), nullptr);
-            // No longer uppercased. towupper is per-character and locale-blind:
-            // it turns Turkish "i" into "I" rather than "İ", and does nothing at
-            // all for CJK month names, so the effect was inconsistent by locale.
-            calendarCachedMonthName_ = monthNameBuf;
-
-            wchar_t weekdayNameBuf[32] = {};
-            GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, 0, &local, L"dddd", weekdayNameBuf, ARRAYSIZE(weekdayNameBuf), nullptr);
-            calendarCachedWeekdayName_ = weekdayNameBuf;
-
-            calendarCachedFirstDay_ = settings.firstDayOfWeek;
-            if (calendarCachedFirstDay_ < 0) {
-                DWORD localeFirstDay = 0;  // locale counts 0 = Monday
-                calendarCachedFirstDay_ =
-                    GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_IFIRSTDAYOFWEEK | LOCALE_RETURN_NUMBER,
-                                    reinterpret_cast<LPWSTR>(&localeFirstDay),
-                                    sizeof(localeFirstDay) / sizeof(wchar_t)) > 0
-                        ? static_cast<int>((localeFirstDay + 1) % 7)
-                        : 0;
-            }
-
-            // Same locale as the month and weekday names above, so the grid
-            // headers can't end up in a different language from the hero.
-            static const wchar_t* const kFallbackInitials[] = {L"S", L"M", L"T", L"W", L"T", L"F", L"S"};
-            for (int weekday = 0; weekday < 7; ++weekday) {
-                wchar_t initialBuf[16] = {};
-                // CAL_SSHORTESTDAYNAME1 is Monday; weekday 0 here is Sunday.
-                const CALTYPE calType = CAL_SSHORTESTDAYNAME1 + static_cast<CALTYPE>((weekday + 6) % 7);
-                calendarCachedInitials_[weekday] =
-                    GetCalendarInfoEx(LOCALE_NAME_USER_DEFAULT, CAL_GREGORIAN, nullptr, calType,
-                                      initialBuf, ARRAYSIZE(initialBuf), nullptr) > 0
-                        ? initialBuf
-                        : kFallbackInitials[weekday];
-            }
-            calendarCachedFirstDaySetting_ = settings.firstDayOfWeek;
-
-            calendarCachedDate_ = local;
-        }
-
-        // Month and year stay on separate lines. Putting them on one ("September
-        // 2026") needs about 95px at 12px bold and the hero column only offers
-        // 85, so any long month name clipped -- and month names are exactly the
-        // strings that get long once localized.
-        if (boldTextFormat_ && accent) {
-            target_->DrawTextW(calendarCachedMonthName_.c_str(),
-                               static_cast<UINT32>(calendarCachedMonthName_.size()),
-                               boldTextFormat_.Get(),
-                               D2D1::RectF(hero.left + 3.0f * scale, hero.top + 6.0f * scale,
-                                           hero.right - 3.0f * scale, hero.top + 22.0f * scale),
-                               accent, D2D1_DRAW_TEXT_OPTIONS_CLIP);
-        }
-
-        wchar_t yearStr[16] = {};
-        swprintf_s(yearStr, L"%d", local.wYear);
-        mutedBrush_->SetOpacity(0.62f);
-        if (smallTextFormat_) {
-            smallTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-            smallTextFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            target_->DrawTextW(yearStr, static_cast<UINT32>(wcslen(yearStr)), smallTextFormat_.Get(),
-                               D2D1::RectF(hero.left, hero.top + 21.0f * scale,
-                                           hero.right, hero.top + 36.0f * scale),
-                               mutedBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
-            smallTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-            smallTextFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-        }
-
-        wchar_t dayStr[16] = {};
-        swprintf_s(dayStr, L"%d", local.wDay);
-        textBrush_->SetOpacity(0.97f);
-        target_->DrawTextW(dayStr, static_cast<UINT32>(wcslen(dayStr)),
-                           calDayLargeFormat_ ? calDayLargeFormat_.Get() : hugeTextFormat_.Get(),
-                           D2D1::RectF(hero.left, hero.top + 34.0f * scale,
-                                       hero.right, hero.bottom - 26.0f * scale),
-                           textBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE);
-
-        mutedBrush_->SetOpacity(0.70f);
-        if (boldTextFormat_) {
-            target_->DrawTextW(calendarCachedWeekdayName_.c_str(),
-                               static_cast<UINT32>(calendarCachedWeekdayName_.size()),
-                               boldTextFormat_.Get(),
-                               D2D1::RectF(hero.left + 4.0f * scale, hero.bottom - 24.0f * scale,
-                                           hero.right - 4.0f * scale, hero.bottom - 6.0f * scale),
-                               mutedBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
-        }
-
-        // ── Month grid ───────────────────────────────────────────────────────
-        const float gridStart = rect.left + 134.0f * scale;
-        const float gridTop = rect.top + 16.0f * scale;
-        const float colW = 28.0f * scale;
-        const float headerH = 18.0f * scale;
-        const int firstDay = calendarCachedFirstDay_;
-
-        const int startDayIdx = (GetDayOfWeek(local.wYear, local.wMonth, 1) - firstDay + 7) % 7;
-        const int monthDays = GetDaysInMonth(local.wYear, local.wMonth);
-        const int rowCount = (startDayIdx + monthDays + 6) / 7;  // 5 or 6
-
-        // Row height is derived from the space actually available rather than
-        // fixed at 26px. At 26 a six-row month ran to y=197 inside a 184px
-        // island, so the last row was silently clipped by the island mask --
-        // visible every month that starts late in the week.
-        const float datesTop = gridTop + headerH + 7.0f * scale;
-        const float gridBottom = rect.bottom - 14.0f * scale;
-        const float rowH = (gridBottom - datesTop) / static_cast<float>(rowCount > 0 ? rowCount : 1);
-
-        IDWriteTextFormat* gridFmt = calGridFormat_ ? calGridFormat_.Get() : boldTextFormat_.Get();
-
-        // Weekday initials are uniformly quiet. They used to paint S and S in the
-        // accent, which put three competing accent marks in the grid (both
-        // weekend headers plus today) and made the headers look selected.
-        mutedBrush_->SetOpacity(0.55f);
-        for (int i = 0; i < 7; ++i) {
-            const D2D1_RECT_F cell = D2D1::RectF(gridStart + i * colW, gridTop,
-                                                 gridStart + (i + 1) * colW, gridTop + headerH);
-            const std::wstring& initial = calendarCachedInitials_[(firstDay + i) % 7];
-            target_->DrawTextW(initial.c_str(), static_cast<UINT32>(initial.size()), gridFmt, cell,
-                               mutedBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE);
-        }
-
-        // Hairline under the weekday headers.
-        const float hrY = gridTop + headerH + 3.0f * scale;
-        if (ID2D1SolidColorBrush* hrBrush = AcquireBrush(
-                WithAlpha(material_.hairline, material_.hairline.a * settingsOpacity_))) {
-            target_->DrawLine(D2D1::Point2F(gridStart + 2.0f * scale, hrY),
-                              D2D1::Point2F(gridStart + 7.0f * colW - 2.0f * scale, hrY),
-                              hrBrush, 1.0f * scale);
-        }
-
-        // Today's marker is sized from the cell it has to live in, so it stays a
-        // circle around the figure instead of a fixed 12px disc that swallowed
-        // the digits once the rows got shorter.
-        const float markerR = std::min(colW, rowH) * 0.5f - 1.5f * scale;
-
-        int row = 0;
-        int col = startDayIdx;
-        for (int d = 1; d <= monthDays; ++d) {
-            const D2D1_RECT_F cell = D2D1::RectF(gridStart + col * colW, datesTop + row * rowH,
-                                                 gridStart + (col + 1) * colW, datesTop + (row + 1) * rowH);
-            const std::wstring dayText = std::to_wstring(d);
-            const int weekday = (firstDay + col) % 7;
-
-            if (d == local.wDay) {
-                if (accent) {
-                    target_->FillEllipse(
-                        D2D1::Ellipse(D2D1::Point2F(cell.left + colW * 0.5f, cell.top + rowH * 0.5f),
-                                      markerR, markerR),
-                        accent);
-                }
-                // Today's figure is drawn against the accent fill, so it needs the
-                // primary text colour at full strength rather than the 0.85 the
-                // other days use.
-                textBrush_->SetOpacity(1.0f);
-                target_->DrawTextW(dayText.c_str(), static_cast<UINT32>(dayText.size()), gridFmt,
-                                   cell, textBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE);
-            } else if (weekday == 0 || weekday == 6) {
-                // Weekends recede instead of taking the accent, leaving today as
-                // the only accented thing in the grid.
-                mutedBrush_->SetOpacity(0.62f);
-                target_->DrawTextW(dayText.c_str(), static_cast<UINT32>(dayText.size()), gridFmt,
-                                   cell, mutedBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE);
-            } else {
-                textBrush_->SetOpacity(0.88f);
-                target_->DrawTextW(dayText.c_str(), static_cast<UINT32>(dayText.size()), gridFmt,
-                                   cell, textBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE);
-            }
-
-            if (++col > 6) { col = 0; ++row; }
-        }
-
-        textBrush_->SetOpacity(0.96f);
-        mutedBrush_->SetOpacity(0.75f);
     }
 
     // Fixes windhawk-mods#4352: wind direction was printed as compass
@@ -18261,7 +19525,7 @@ class Renderer {
                 swprintf_s(fpsChip, L"%d FPS", state.system.gameFps);
             } else if (settings.realGameFps && EtwFps::g_accessDenied.load(std::memory_order_relaxed) &&
                        !settings.gameFpsFallbackToRender) {
-                wcscpy_s(fpsChip, L"FPS (Admin)");
+                wcscpy_s(fpsChip, L"FPS: setup");  // right-click > Enable real game FPS
             } else if (settings.gameFpsFallbackToRender) {
                 swprintf_s(fpsChip, L"%d FPS", state.system.renderFps);
             } else {
@@ -18984,7 +20248,6 @@ class Renderer {
     }
 
     void DrawTimeDashboard(const SharedState& state, D2D1_RECT_F rect, const Settings& settings, double now, float scale, SYSTEMTIME& local) {
-        (void)now;
 
         const float cx = (rect.left + rect.right) * 0.5f;
         const float cy = (rect.top + rect.bottom) * 0.5f;
@@ -19008,6 +20271,45 @@ class Renderer {
                 if (glowBrush) {
                     target_->FillEllipse(D2D1::Ellipse(glowCenter, 150.0f * scale, 70.0f * scale), glowBrush.Get());
                 }
+            }
+        }
+
+        // Discord summary line along the top, above the clock, while Discord is
+        // running and there is something to say (voice, unread, a recent message).
+        if (settings.discordEnabled && settings.discordCollapsedInfo && state.discord.running &&
+            smallTextFormat_) {
+            const DiscordSnapshot& d = state.discord;
+            std::wstring line;
+            if (d.tier3Connected && d.voiceConnected) {
+                line += d.voiceChannel.empty() ? std::wstring(Loc(L"In voice")) : d.voiceChannel;
+            } else if (d.micSessionActive) {
+                line += Loc(L"Voice live");
+            }
+            if (d.unreadCount > 0) {
+                if (!line.empty()) line += L"  \u00b7  ";
+                line += std::to_wstring(d.unreadCount) + L" " + Loc(L"unread");
+            }
+            if (!d.recent.empty() && now - d.recent.front().at < 600.0) {
+                const DiscordRecentMessage& m = d.recent.front();
+                if (!line.empty()) line += L"  \u00b7  ";
+                line += (m.author.empty() ? std::wstring() : (m.author + L": ")) + m.preview;
+            }
+            if (!line.empty()) {
+                line = L"Discord  \u00b7  " + line;
+                const DWRITE_WORD_WRAPPING oldWrap = smallTextFormat_->GetWordWrapping();
+                smallTextFormat_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+                smallTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                smallTextFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                const D2D1_COLOR_F blurple = D2D1::ColorF(0.55f, 0.60f, 1.0f, 1.0f);
+                if (ID2D1SolidColorBrush* ink = AcquireBrush(WithAlpha(blurple, 0.95f * settingsOpacity_))) {
+                    target_->DrawTextW(line.c_str(), static_cast<UINT32>(line.size()), smallTextFormat_.Get(),
+                                       D2D1::RectF(rect.left + 22.0f * scale, rect.top + 10.0f * scale,
+                                                   rect.right - 22.0f * scale, rect.top + 28.0f * scale),
+                                       ink, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                }
+                smallTextFormat_->SetWordWrapping(oldWrap);
+                smallTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                smallTextFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
             }
         }
 
@@ -19132,7 +20434,7 @@ class Renderer {
 
     void DrawIdleDashboard(const SharedState& state, D2D1_RECT_F rect, const Settings& settings,
                            double now) {
-        if (settings.gameOverlay || g_gameOverlayPinned.load()) {
+        if (GameOverlayVisible(settings)) {
             DrawGameOverlay(state, rect, 1.0f);
             return;
         }
@@ -19223,6 +20525,10 @@ class Renderer {
                 rect.right - IdleStripLayout::kPadX * scale - privacyReserve;
 
             float blockWidth = idleMetrics.clockWidth;
+            if (idleMetrics.hasDiscord) {
+                blockWidth += idleMetrics.discordWidth +
+                              (IdleStripLayout::kSlotGap * 2.0f + IdleStripLayout::kDividerWidth) * scale;
+            }
             if (idleMetrics.hasWeather) {
                 blockWidth += (IdleStripLayout::kSlotGap * 2.0f +
                                IdleStripLayout::kDividerWidth) * scale +
@@ -19234,6 +20540,35 @@ class Renderer {
             // the slack at zero stops the slots from inverting when it is narrower.
             const float slack = std::max(0.0f, (innerRight - innerLeft) - blockWidth);
             float slotX = innerLeft + slack * 0.5f;
+
+            // Discord first: badge + unread count / voice status, then a divider.
+            if (idleMetrics.hasDiscord) {
+                const D2D1_COLOR_F blurple = D2D1::ColorF(0.345f, 0.396f, 0.949f, 1.0f);
+                const float cy = (rect.top + rect.bottom) * 0.5f;
+                const float box = IdleStripLayout::kDiscordGlyphBox * scale;
+                if (ID2D1SolidColorBrush* gBrush = AcquireBrush(WithAlpha(blurple, 0.98f * settingsOpacity_))) {
+                    DrawDiscordGlyph(D2D1::Point2F(slotX + box * 0.5f, cy + box * 0.05f), box, gBrush);
+                }
+                if (!idleMetrics.discordLabel.empty()) {
+                    const float tx = slotX + box + IdleStripLayout::kDiscordTextGap * scale;
+                    textBrush_->SetOpacity(0.96f);
+                    target_->DrawTextW(idleMetrics.discordLabel.c_str(),
+                                       static_cast<UINT32>(idleMetrics.discordLabel.size()), idleFmt,
+                                       D2D1::RectF(tx, rect.top, slotX + idleMetrics.discordWidth + 1.0f, rect.bottom),
+                                       textBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE);
+                }
+                slotX += idleMetrics.discordWidth + IdleStripLayout::kSlotGap * scale;
+                if (ID2D1SolidColorBrush* divider = AcquireBrush(
+                        WithAlpha(material_.hairline, material_.hairline.a * settingsOpacity_))) {
+                    const float divW = IdleStripLayout::kDividerWidth * scale;
+                    const float divTop = rect.top + IdleStripLayout::kDividerInsetY * scale;
+                    const float divBottom = rect.bottom - IdleStripLayout::kDividerInsetY * scale;
+                    target_->FillRoundedRectangle(
+                        D2D1::RoundedRect(D2D1::RectF(slotX, divTop, slotX + divW, divBottom),
+                                          divW * 0.5f, divW * 0.5f), divider);
+                }
+                slotX += (IdleStripLayout::kDividerWidth + IdleStripLayout::kSlotGap) * scale;
+            }
 
             // Each slot is exactly its measured width, and the measurement used the
             // widest-digit form, so the live string is centred inside a box it is
@@ -19286,12 +20621,12 @@ class Renderer {
             // Expanded Mode. Order must match ActiveTabCount()/FileTrayTabIndex()/AchievementsTabIndex().
             std::vector<int> activeTabs;
             activeTabs.push_back(3); // Time (shown first when the island expands/on hover)
-            activeTabs.push_back(0); // Calendar
             if (settings.weather) activeTabs.push_back(1);
             if (settings.hardwareMonitorModule) activeTabs.push_back(2);
             if (settings.fileTrayModule) activeTabs.push_back(4);
             if (settings.discordEnabled && settings.discordDashboardTab) activeTabs.push_back(6);
-            if (settings.achievementAlertsEnabled && settings.achievementDashboardTab) activeTabs.push_back(7);
+            if (DiscordActivityTabShown(settings)) activeTabs.push_back(8);
+            if (AchievementTabShown(settings)) activeTabs.push_back(7);
 
             int maxTabs = static_cast<int>(activeTabs.size());
             int tabIdx = NormalizedTabIndex(settings);
@@ -19308,11 +20643,11 @@ class Renderer {
 
             DrawTabTransition(1, tabIdx, activeTabs, fullRect, now, [&](int activeTabId) {
                 if (activeTabId == 3) DrawTimeDashboard(state, fullRect, settings, now, scale, local);
-                else if (activeTabId == 0) DrawCalendarDashboard(state, fullRect, settings, now, scale, local);
                 else if (activeTabId == 1) DrawWeatherDashboard(state, fullRect, settings, now, scale, hasWeather, wIcon, wText);
                 else if (activeTabId == 2) DrawHardwareMonitorDashboard(state, fullRect, settings, scale);
                 else if (activeTabId == 4) DrawFileTrayDashboard(state, fullRect, settings, scale);
                 else if (activeTabId == 6) DrawDiscordDashboard(state, fullRect, settings, now);
+                else if (activeTabId == 8) DrawDiscordActivityDashboard(state, fullRect, settings, now);
                 else if (activeTabId == 7) DrawAchievementsDashboard(state, fullRect, settings, scale);
             });
 
@@ -19323,8 +20658,9 @@ class Renderer {
             }
         }
 
+        // Collapsing back to the pill keeps the tab you were on, so the next
+        // expand reopens it. Middle-click on the island returns to the default tab.
         if (expandedAlpha <= 0.01f && !g_trayDragOver.load(std::memory_order_relaxed)) {
-            g_idleTab = 0;
             ResetTabTransition();
         }
 
@@ -19392,7 +20728,7 @@ class Renderer {
             if (shownFps >= 0) {
                 swprintf_s(fpsValue, L"%d", shownFps);
             } else if (g_settings.realGameFps && EtwFps::g_accessDenied.load(std::memory_order_relaxed)) {
-                wcscpy_s(fpsValue, L"ADM");
+                wcscpy_s(fpsValue, L"N/A");  // right-click > Enable real game FPS
             } else {
                 wcscpy_s(fpsValue, L"--");
             }
@@ -19883,12 +21219,12 @@ class Renderer {
             const bool lyricsFirst = settings.lyricsPinnedFirst && settings.lyrics;
             if (lyricsFirst) activeTabs.push_back(5);  // Lyrics (pinned first)
             activeTabs.push_back(0); // Media
-            activeTabs.push_back(1); // Calendar
             if (settings.weather) activeTabs.push_back(2);
             if (settings.hardwareMonitorModule) activeTabs.push_back(3);
             if (settings.fileTrayModule) activeTabs.push_back(4);
             if (settings.discordEnabled && settings.discordDashboardTab) activeTabs.push_back(6);
-            if (settings.achievementAlertsEnabled && settings.achievementDashboardTab) activeTabs.push_back(7);
+            if (DiscordActivityTabShown(settings)) activeTabs.push_back(8);
+            if (AchievementTabShown(settings)) activeTabs.push_back(7);
             if (settings.lyrics && !lyricsFirst) activeTabs.push_back(5);  // Lyrics (last)
 
             // Same settings object as the list above, so the index can't be
@@ -20011,7 +21347,11 @@ class Renderer {
                 if (state.media.playing && state.media.lastUpdatedTicks > 0) {
                     currentPosition += (GetTickCount64() - state.media.lastUpdatedTicks) / 1000.0;
                 }
-                currentPosition = std::max(0.0, std::min(currentPosition, duration));
+                // Some players (YouTube Music in a browser/PWA) report no duration;
+                // still show elapsed time instead of clamping it to 0:00.
+                currentPosition = duration > 0.0
+                    ? std::max(0.0, std::min(currentPosition, duration))
+                    : std::max(0.0, currentPosition);
 
                 const bool isDraggingThisBar = g_scrubbing.load(std::memory_order_relaxed);
                 float progress;
@@ -20117,9 +21457,6 @@ class Renderer {
                                                     fullIslandRect.right, fullIslandRect.bottom),
                                         settings, now);
                 }
-            } else if (activeTabId == 1) {
-                SYSTEMTIME local = {}; GetLocalTime(&local);
-                DrawCalendarDashboard(state, rect, settings, now, 1.0f, local);
             } else if (activeTabId == 2) {
                 bool hasWeather = state.weather.hasData && (now - state.weather.lastUpdated < 3600.0);
                 std::wstring wIcon = L"🌡️"; std::wstring wText = Loc(L"Loading...");
@@ -20134,6 +21471,8 @@ class Renderer {
                 DrawFileTrayDashboard(state, rect, settings, 1.0f);
             } else if (activeTabId == 6) {
                 DrawDiscordDashboard(state, rect, settings, now);
+            } else if (activeTabId == 8) {
+                DrawDiscordActivityDashboard(state, rect, settings, now);
             } else if (activeTabId == 7) {
                 DrawAchievementsDashboard(state, rect, settings, 1.0f);
             } else if (activeTabId == 5) {
@@ -20159,7 +21498,7 @@ class Renderer {
 
         // Collapsed UI
         if (collapsedAlpha > 0.01f && mask && layer && !g_trayDragOver.load(std::memory_order_relaxed)) {
-            g_idleTab = 0;
+            // Keep the last-used tab across collapse (see DrawIdleDashboard).
             ResetTabTransition();
             target_->PushLayer(D2D1::LayerParameters(rect, mask.Get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), collapsedAlpha, nullptr, D2D1_LAYER_OPTIONS_NONE), layer);;
 
@@ -23143,7 +24482,8 @@ class Renderer {
     }
 
     void DrawMarqueeText(const std::wstring& text, D2D1_RECT_F rect, IDWriteTextFormat* format,
-                         ID2D1Brush* brush, double now, float speed, MarqueeLayoutCache& cache) {
+                         ID2D1Brush* brush, double now, float speed, MarqueeLayoutCache& cache,
+                         bool fromStart = false) {
         if (!format || !brush || text.empty()) {
             return;
         }
@@ -23161,6 +24501,7 @@ class Renderer {
             cache.text = text;
             cache.format = format;
             cache.wrapWidth = wrapHeight;
+            cache.startedAt = now;
             cache.metrics = {};
             if (cache.layout) {
                 cache.layout->GetMetrics(&cache.metrics);
@@ -23185,7 +24526,10 @@ class Renderer {
                                     D2D1_DRAW_TEXT_OPTIONS_NONE);
         } else {
             const float cycle = cache.metrics.widthIncludingTrailingWhitespace + 38.0f;
-            const float offset = std::fmod(static_cast<float>(now) * speed, cycle);
+            // fromStart: hold the beginning for a moment, then scroll from there,
+            // so a fresh alert is read from its first word.
+            const double t = fromStart ? std::max(0.0, now - cache.startedAt - 1.2) : now;
+            const float offset = std::fmod(static_cast<float>(t) * speed, cycle);
             target_->DrawTextLayout(D2D1::Point2F(rect.left - offset, rect.top), cache.layout.Get(),
                                     brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
             target_->DrawTextLayout(D2D1::Point2F(rect.left - offset + cycle, rect.top),
@@ -23346,6 +24690,32 @@ class Renderer {
         mutedBrush_->SetOpacity(0.58f);
     }
 
+    // Attachment box for Discord alerts and Recent messages: the downloaded
+    // thumbnail, or a glyph for spoilers, files and images still loading /
+    // not previewed.
+    void DrawDiscordAttachBox(D2D1_RECT_F box, int kind, bool spoiler, const PixelsRef& thumb,
+                              ComPtr<ID2D1Bitmap>& cache, uint64_t& cacheGen) {
+        if (kind == 0 || box.right - box.left < 8.0f || box.bottom - box.top < 8.0f) return;
+        const float r = 6.0f;
+        if (thumb && !spoiler) {
+            DrawCoverFitBitmapPixels(*thumb, box, r, cache, cacheGen, 1.0f);
+            return;
+        }
+        DrawCard(box, r, false);
+        const wchar_t* glyph = spoiler ? L""                // eye: spoiler, never loaded
+                             : kind == 2 ? L""              // video
+                             : kind == 1 ? L""              // picture
+                                         : L"";             // document
+        if (iconFormat_) {
+            iconFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            iconFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            mutedBrush_->SetOpacity(0.85f);
+            target_->DrawTextW(glyph, 1, iconFormat_.Get(), box, mutedBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            iconFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            iconFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+        }
+    }
+
     void DrawNotification(const SharedState& state, D2D1_RECT_F rect) {
         if (rect.bottom - rect.top < 48.0f || rect.right - rect.left < 120.0f) return;
         const double now = NowSeconds();
@@ -23408,9 +24778,20 @@ class Renderer {
 
         const float tx = badge.right + 14.0f;
         const bool showBar = g_settings.statusCountdownProgress;
+        // Discord attachment on the right; the text area ends before it.
+        float textRight = rect.right - 14.0f;
+        if (state.notification.attachKind != 0) {
+            const float boxSz = iconSz;
+            const D2D1_RECT_F box = D2D1::RectF(rect.right - 12.0f - boxSz, cy - boxSz * 0.5f,
+                                                rect.right - 12.0f, cy + boxSz * 0.5f);
+            DrawDiscordAttachBox(box, state.notification.attachKind, state.notification.attachSpoiler,
+                                 state.notification.attachThumb, notificationAttachBitmap_,
+                                 notificationAttachGeneration_);
+            textRight = box.left - 10.0f;
+        }
         D2D1_RECT_F appRect = showBar
-            ? D2D1::RectF(tx, cy - 18.0f, rect.right - 14.0f, cy - 2.0f)
-            : D2D1::RectF(tx, cy - 16.0f, rect.right - 14.0f, cy - 1.0f);
+            ? D2D1::RectF(tx, cy - 18.0f, textRight, cy - 2.0f)
+            : D2D1::RectF(tx, cy - 16.0f, textRight, cy - 1.0f);
         mutedBrush_->SetOpacity(0.75f);
         target_->DrawTextW(state.notification.app.c_str(),
                            static_cast<UINT32>(state.notification.app.size()),
@@ -23418,11 +24799,20 @@ class Renderer {
                            D2D1_DRAW_TEXT_OPTIONS_CLIP);
 
         D2D1_RECT_F titleRect = showBar
-            ? D2D1::RectF(tx, cy - 2.0f, rect.right - 14.0f, cy + 15.0f)
-            : D2D1::RectF(tx, cy - 1.0f, rect.right - 14.0f, cy + 16.0f);
+            ? D2D1::RectF(tx, cy - 2.0f, textRight, cy + 15.0f)
+            : D2D1::RectF(tx, cy - 1.0f, textRight, cy + 16.0f);
         textBrush_->SetOpacity(0.95f);
+        // Start every alert at its first word. Long messages scroll faster so the
+        // whole text passes once in about 9 seconds (Discord alerts stay up longer).
+        float marqueeSpeed = 28.0f;
+        if (marqueeNotificationCache_.text == state.notification.title && marqueeNotificationCache_.overflows) {
+            const float over = marqueeNotificationCache_.metrics.widthIncludingTrailingWhitespace -
+                               (titleRect.right - titleRect.left);
+            marqueeSpeed = Clamp(over / 9.0f, 28.0f, 75.0f);
+        }
         DrawMarqueeText(state.notification.title.empty() ? L"Notification" : state.notification.title,
-                        titleRect, textFormat_.Get(), textBrush_.Get(), now, 28.0f, marqueeNotificationCache_);
+                        titleRect, textFormat_.Get(), textBrush_.Get(), now, marqueeSpeed,
+                        marqueeNotificationCache_, true);
         textBrush_->SetOpacity(0.90f);
 
         if (discordHighlight && g_settings.statusCountdownProgress) {
@@ -23519,9 +24909,13 @@ class Renderer {
         textBrush_->SetOpacity(0.96f);
         if (boldTextFormat_) {
             boldTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-            const wchar_t* title = Loc(L"Achievements");
-            target_->DrawTextW(title, static_cast<UINT32>(wcslen(title)), boldTextFormat_.Get(),
-                               headerRect, textBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE);
+            // The tab only exists during a game session: name the game.
+            const std::wstring game = GameSession::CurrentGame();
+            const std::wstring title = game.empty() ? std::wstring(Loc(L"Achievements")) : game;
+            target_->DrawTextW(title.c_str(), static_cast<UINT32>(title.size()), boldTextFormat_.Get(),
+                               D2D1::RectF(headerRect.left, headerRect.top,
+                                           headerRect.right - 120.0f * scale, headerRect.bottom),
+                               textBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
             boldTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
         }
 
@@ -25214,6 +26608,10 @@ class Renderer {
     MarqueeLayoutCache marqueeAchievementDescCache_;
     ComPtr<ID2D1Bitmap> artBitmap_;
     ComPtr<ID2D1Bitmap> notificationIconBitmap_;
+    ComPtr<ID2D1Bitmap> notificationAttachBitmap_;
+    uint64_t notificationAttachGeneration_ = 0;
+    std::array<ComPtr<ID2D1Bitmap>, kMaxDiscordRecent> recentThumbBitmaps_;
+    std::array<uint64_t, kMaxDiscordRecent> recentThumbGenerations_{};
     ComPtr<ID2D1Bitmap> achievementIconBitmap_;
     ComPtr<ID2D1Bitmap> achievementCoverBitmap_;
     ComPtr<ID2D1Bitmap> gameBadgeBitmap_;
@@ -25221,12 +26619,6 @@ class Renderer {
     ComPtr<ID2D1Bitmap> clipboardIconBitmap_;
     ComPtr<ID2D1Bitmap> clipboardImageBitmap_;
     uint64_t artGeneration_ = 0;
-    SYSTEMTIME calendarCachedDate_{};
-    std::wstring calendarCachedMonthName_;
-    std::wstring calendarCachedWeekdayName_;
-    std::array<std::wstring, 7> calendarCachedInitials_;  // indexed 0 = Sunday
-    int calendarCachedFirstDay_ = 0;                       // resolved, 0 = Sunday
-    int calendarCachedFirstDaySetting_ = -2;               // -2 forces the first fill
     ComPtr<IDWriteTextFormat> weatherDescFormat_;
     float weatherDescFormatSize_ = -1.0f;
     uint64_t notificationIconGeneration_ = 0;
@@ -26819,7 +28211,7 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 }
 
                 // Achievements tab: clear bin or per-row Discord share button.
-                if (settingsCopy.achievementAlertsEnabled && settingsCopy.achievementDashboardTab &&
+                if (AchievementTabShown(settingsCopy) &&
                     currentTab == AchievementsTabIndex(settingsCopy) &&
                     g_hoveredAchievementAction.load(std::memory_order_relaxed) != -1) {
                     SetCursor(LoadCursorW(nullptr, IDC_HAND));
@@ -27072,7 +28464,7 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             // Achievements tab hover: row highlight plus clear bin / Discord share button.
             int hoveredAchRow = -1;
             int hoveredAchAction = -1;
-            if (settingsCopy.achievementAlertsEnabled && settingsCopy.achievementDashboardTab &&
+            if (AchievementTabShown(settingsCopy) &&
                 currentTab == AchievementsTabIndex(settingsCopy)) {
                 size_t histCount = 0;
                 {
@@ -27316,7 +28708,7 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 }
                 const bool gameMetricsPresent =
                     !kinds.empty() && kinds[0] == IslandKind::Idle &&
-                    (g_settings.gameOverlay || g_gameOverlayPinned.load());
+                    GameOverlayVisible(g_settings);
 
                 bool expanded = g_pinnedExpanded.load() || g_clickExpanded.load();
                 if (!gameMetricsPresent && !g_settings.expandOnHover && !expanded) {
@@ -27425,7 +28817,7 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 }
 
                 // Achievements dashboard tab: clear history or share a row to Discord.
-                if (upSettings.achievementAlertsEnabled && upSettings.achievementDashboardTab &&
+                if (AchievementTabShown(upSettings) &&
                     currentTab == AchievementsTabIndex(upSettings)) {
                     std::wstring shareMsg;
                     bool cleared = false;
@@ -27465,6 +28857,11 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                         g_layoutDirty = true;
                         return 0;
                     }
+                    return 0;
+                }
+
+                if (currentTab == DiscordActivityTabIndex(upSettings)) {
+                    DiscordModule::FocusOrLaunchDiscord();
                     return 0;
                 }
 
@@ -27567,7 +28964,18 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             return 0;
 
         case WM_MBUTTONUP:
-            ToggleEndpointMute();
+            // Middle-click (wheel click) returns the island to its default tab.
+            // Ctrl + middle-click keeps the old behaviour of toggling speaker mute.
+            if (wParam & MK_CONTROL) {
+                ToggleEndpointMute();
+                return 0;
+            }
+            if (g_idleTab.load(std::memory_order_relaxed) != 0) {
+                g_idleTab = 0;
+                g_achievementScrollOffset.store(0, std::memory_order_relaxed);
+                g_layoutDirty = true;
+                TriggerNudge();
+            }
             return 0;
 
         case WM_LBUTTONDBLCLK: {
@@ -27615,7 +29023,7 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             // On the Achievements tab, scroll the history list first and only
             // switch tabs when already at the top/bottom scroll boundary.
             const Settings wheelSettings = GetSettingsCopy();
-            if (wheelSettings.achievementAlertsEnabled && wheelSettings.achievementDashboardTab &&
+            if (AchievementTabShown(wheelSettings) &&
                 NormalizedTabIndex(wheelSettings) == AchievementsTabIndex(wheelSettings)) {
                 size_t histCount = 0;
                 {
@@ -27655,6 +29063,17 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         }
 
         case WM_HOTKEY: {
+            if (wParam == ID_HW_MONITOR_HOTKEY) {
+                if (!g_manuallyHidden.load()) {
+                    WakeFromDeepSleep();
+                }
+                ToggleHardwareMonitorPower();
+                if (!g_manuallyHidden.load()) {
+                    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                }
+                PostMessageW(hwnd, WM_APP_NEW_EVENT, 0, 0);
+                return 0;
+            }
             if (wParam == ID_LOOKUP_HOTKEY) {
                 WakeFromDeepSleep();
                 g_manuallyHidden = false;
@@ -27880,6 +29299,11 @@ DWORD WINAPI RenderThreadProc(void*) {
                 g_state.clipboard.appIcon = PixelsRef();
                 g_state.clipboard.imagePreview = PixelsRef();
                 g_state.notification.icon = PixelsRef();
+                g_state.notification.attachThumb = PixelsRef();
+                for (DiscordRecentMessage& m : g_state.discord.recent) {
+                    m.thumb = PixelsRef();
+                    m.attach.url.clear();  // not re-fetched after waking
+                }
                 g_state.achievement.icon = PixelsRef();
                 for (AchievementSnapshot& queued : g_achievementQueue) {
                     queued.icon = PixelsRef();
@@ -27889,6 +29313,10 @@ DWORD WINAPI RenderThreadProc(void*) {
                 g_state.gameArt.hasAccent = false;
             }
             ReleaseAchievementChimeBuffer();
+            // Hand free heap space back to Windows (decommit), not just page it
+            // out: the trim below empties the working set, but freed blocks
+            // otherwise stay committed against the page file.
+            HeapCompact(GetProcessHeap(), 0);
             SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1),
                                      static_cast<SIZE_T>(-1));
             NotifyKeyboardThreadSettingChanged();
@@ -28217,7 +29645,7 @@ DWORD WINAPI RenderThreadProc(void*) {
 
         bool isHoverExpanded = g_settings.expandOnHover ? hover : (hover && g_clickExpanded.load());
         const bool gameMetricsPresent = primary.kind == IslandKind::Idle &&
-            (g_settings.gameOverlay || g_gameOverlayPinned.load());
+            GameOverlayVisible(g_settings);
         if (gameMetricsPresent) {
             isHoverExpanded = false;
         }
@@ -28282,7 +29710,8 @@ DWORD WINAPI RenderThreadProc(void*) {
         const bool onHardwareMonitorTab = (metricTabIdx == HardwareMonitorTabIndex(g_settings));
         const bool hwMonitorVisible = (primary.kind == IslandKind::Idle || primary.kind == IslandKind::Media) &&
             !isFullscreen && !gameMetricsPresent && (pinned || isHoverExpanded) && onHardwareMonitorTab;
-        const bool gameOverlayVisible = gameMetricsPresent && !isFullscreen;
+        const bool gameOverlayVisible = gameMetricsPresent &&
+            (!isFullscreen || g_fullscreenOverrideVisible.load(std::memory_order_relaxed));
         const bool systemMetricsVisible = hwMonitorVisible || gameOverlayVisible;
 
         if (g_settings.brightness && !pollBusy && now >= nextBrightnessPoll) {
@@ -28290,7 +29719,10 @@ DWORD WINAPI RenderThreadProc(void*) {
             nextBrightnessPoll = now + 0.25;
         }
 
-        if (!pollBusy && now >= nextSystemPoll) {
+        if (g_hwMonitorOff.load(std::memory_order_relaxed)) {
+            // Hardware monitor switched off: no sampling of any kind.
+            SetEtwFpsActive(false);
+        } else if (!pollBusy && now >= nextSystemPoll) {
             const bool needGpuStats = gameOverlayVisible || hwMonitorVisible;
             const bool needNetStats = hwMonitorVisible;  // net is only ever drawn in the HW dashboard
             const bool needGameFps = g_settings.realGameFps && systemMetricsVisible;
@@ -28320,8 +29752,8 @@ DWORD WINAPI RenderThreadProc(void*) {
                     g_settings.sizeScale;
             }
         }
-        if (!isFullscreen && primary.kind == IslandKind::Idle &&
-            (g_settings.gameOverlay || g_gameOverlayPinned.load())) {
+        if ((!isFullscreen || g_fullscreenOverrideVisible.load(std::memory_order_relaxed)) &&
+            primary.kind == IslandKind::Idle && GameOverlayVisible(g_settings)) {
             // Width follows the metrics actually enabled (#25) so switching some
             // off shrinks the strip instead of leaving empty space, and compact
             // mode narrows it enough to sit neatly in the taskbar area. Both the
@@ -28744,17 +30176,21 @@ DWORD WINAPI RenderThreadProc(void*) {
                 }
             }
         }
+        // The collapsed pill and the activity tab show Discord state too, so they
+        // need repaints on the same changes as the Discord card.
+        const bool discordOnScreen = discordTabVisible || g_settings.discordCollapsedInfo ||
+            (metricTabIdx == DiscordActivityTabIndex(g_settings));
         const bool discordChanged = g_settings.discordEnabled && (
             snapshot.discord.incomingCall != prevDiscCall ||
-            (discordTabVisible && (
+            (discordOnScreen && (
                 snapshot.discord.running != prevDiscRunning ||
                 snapshot.discord.appMuted != prevDiscMuted ||
                 snapshot.discord.appVolumePercent != prevDiscVol ||
                 snapshot.discord.unreadCount != prevDiscUnread ||
                 snapshot.discord.tier3Connected != prevDiscT3 ||
-                snapshot.discord.voiceConnected != prevDiscVoice ||
-                snapshot.discord.selfMute != prevDiscSelfMute ||
-                snapshot.discord.selfDeaf != prevDiscSelfDeaf ||
+                (snapshot.discord.voiceConnected || snapshot.discord.micSessionActive) != prevDiscVoice ||
+                (snapshot.discord.selfMute || snapshot.discord.localMute) != prevDiscSelfMute ||
+                (snapshot.discord.selfDeaf || snapshot.discord.localDeaf) != prevDiscSelfDeaf ||
                 snapshot.discord.members.size() != prevDiscMembers ||
                 discSpeakMask != prevDiscSpeakMask ||
                 snapshot.discord.windowPeek != prevDiscPeek ||
@@ -28821,9 +30257,9 @@ DWORD WINAPI RenderThreadProc(void*) {
             prevDiscVol = snapshot.discord.appVolumePercent;
             prevDiscUnread = snapshot.discord.unreadCount;
             prevDiscT3 = snapshot.discord.tier3Connected;
-            prevDiscVoice = snapshot.discord.voiceConnected;
-            prevDiscSelfMute = snapshot.discord.selfMute;
-            prevDiscSelfDeaf = snapshot.discord.selfDeaf;
+            prevDiscVoice = snapshot.discord.voiceConnected || snapshot.discord.micSessionActive;
+            prevDiscSelfMute = snapshot.discord.selfMute || snapshot.discord.localMute;
+            prevDiscSelfDeaf = snapshot.discord.selfDeaf || snapshot.discord.localDeaf;
             prevDiscCall = snapshot.discord.incomingCall;
             prevDiscMembers = snapshot.discord.members.size();
             prevDiscSpeakMask = discSpeakMask;
@@ -29044,6 +30480,7 @@ void StopThreads() {
     if (g_discordWakeEvent) {
         SetEvent(g_discordWakeEvent);
     }
+    GameSession::Shutdown();
 
     HANDLE handles[] = {g_renderThread, g_mediaThread, g_audioThread, g_weatherThread, g_lyricsThread,
                         g_notificationThread, g_keyboardThread, g_mouseThread, g_bluetoothThread,

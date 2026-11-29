@@ -10,7 +10,7 @@ A deeply customizable Direct2D desktop overlay and HUD for Windows featuring **T
 ## Repository Contents
 
 - [`live-alerts.wh.cpp`](./live-alerts.wh.cpp) — Full Windhawk mod source (`@id live-alerts`).
-- [`sunbird-live-alerts-bridge/index.js`](./sunbird-live-alerts-bridge/index.js) — Optional Tier 3 companion JS plugin for **Discord Phoenix / Sunbird**.
+- [`sunbird-live-alerts-bridge/live-alerts-bridge.js`](./sunbird-live-alerts-bridge/live-alerts-bridge.js) — Optional companion plugin for **Discord Phoenix / Sunbird** (DM and mention alerts).
 - [`tools/send-live-alert-achievement.ps1`](./tools/send-live-alert-achievement.ps1) — Zero-dependency PowerShell `'LAEV'` achievement feeder & JSONL log watcher (for RetroAchievements, Playnite, GOG, RPCS3/PCSX2/Dolphin, or testing).
 
 ---
@@ -34,12 +34,13 @@ A deeply customizable Direct2D desktop overlay and HUD for Windows featuring **T
 
 ### 2. Achievement Suite (`Modules` — Exoplanetes, Localhost Bridge & External Feeders)
 - **`AchievementAlertsEnabled: true`** — Toggle native achievement unlock and progress popups on/off in Mod Settings (`Modules`).
+- **`AchievementAlertsOnlyInGames: true`** — Popups (and the chime) only appear while the foreground app is recognised as a game: an exe under a Steam/Epic/GOG/Xbox/EA/Ubisoft/Riot/Amazon/itch library folder, a known emulator, a window title or install path containing the game's name, a fullscreen app that isn't a browser/editor/media player/chat app/launcher, or an exe listed in `AchievementGameProcesses`. A plain `\Games\` folder doesn't count by itself, since launchers and tools often live there too. Achievements still waiting in the queue are dropped if you leave the game. Unlocks are always added to the Achievements history. The **Achievements tab only appears while a game session is active**: Exoplanetes (with its achievement watcher on) sends `{"type":"game","state":"start"}` when it launches a game and `"stop"` when its session tracker sees the game close; an unlock while a game is in front also starts a session. The island follows the game's process (by pid, or by finding an exe in its install folder for up to 60 s after a launcher start) and removes the tab 30 s after the game closes. Nothing polls in between; it only waits on the process handle.
 - **`AchievementAlertDurationMs: 5500`** — Configurable display duration per alert (`1500`–`15000` ms) with automatic FIFO queueing, a **`+N` queue badge** when multiple unlocks arrive together, and click-to-dismiss.
 - **Dedicated Achievements Dashboard Tab (`AchievementDashboardTab: true`):** Keeps the last 20 session unlocks in memory (text-only while closed, with lazy 64×64 thumbnails loaded only while viewing the tab), shows a session unlock counter, supports wheel scrolling, clear-all, and **1-click Discord Webhook sharing** per unlock.
 - **Rarity / Tier Styling, Shimmer & Sound Cue:** Supports optional `"tier"` (`bronze` / `silver` / `gold` / `platinum`) and `"rarity"` (`0`–`100`%) fields driving badge border color, header tags, a ~0.85s diagonal unlock shimmer, and an optional built-in subtle synthesized chime (`AchievementSoundEnabled`) or custom `.wav` file (`AchievementSoundPath`, respects Windows Do Not Disturb).
 - **Game Art (`coverPath`) & Dynamic Accent Tinting:** Optional `"coverPath"` supplies a pre-blurred card backdrop (`AchievementCoverBackdrop`), auto-tinted accent colors (`AccentMode: auto`), and a compact square cover badge on the **Game Overlay** strip (`GameOverlayShowGameBadge`).
 - **Deep-Sleep-Safe IPC (`WM_COPYDATA`):** External watchers such as [Exoplanetes](https://github.com/SixEyedVixen/Exoplanetes) or [`tools/send-live-alert-achievement.ps1`](./tools/send-live-alert-achievement.ps1) can deliver UTF-8 JSON payloads directly to `FindWindowW("Windhawk.LiveAlerts", nullptr)` with `dwData = 0x4C414556` (`'LAEV'`), waking an auto-hidden/deep-sleeping overlay cleanly (unless manually hidden or `WakeMode: hotkey`).
-- **Localhost Bridge (`POST /event` & `ws://127.0.0.1:6469/ws`):** Also accepts `"type": "achievement"` payloads when the Tier 3 localhost bridge is enabled.
+- **Localhost Bridge (`POST /event` & `ws://127.0.0.1:6469/ws`):** Also accepts `"type": "achievement"` payloads when the Sunbird plugin bridge is enabled.
 - **Payload Schema:**
   ```json
   {
@@ -64,22 +65,33 @@ A deeply customizable Direct2D desktop overlay and HUD for Windows featuring **T
 ### 3. Real Foreground Game FPS via Windows ETW (`Modules`)
 - **`RealGameFps: true`** — Runs an in-process Windows ETW session (`LiveAlertsFpsEtw`) watching `Microsoft-Windows-DXGI` (`Present_Start` Event 42) and `Microsoft-Windows-D3D9` (`Present_Start` Event 1) filtered to the active foreground window PID. No RTSS, MSI Afterburner, or game DLL injection required.
 - Starts **only** while the **Game Overlay** or **Hardware Monitor** tab is visible, stopping automatically when closed or sleeping.
-- **Permissions:** ETW real-time tracing requires running Windhawk elevated **or** adding your user account to the local **`Performance Log Users`** group:
-  ```powershell
-  net localgroup "Performance Log Users" "%USERNAME%" /add
-  ```
-  (Sign out and back in after adding. Without ETW permission, `FPS (Admin)` is displayed instead of faking a frame rate.)
+- **Permissions:** ETW real-time tracing needs your Windows account in the local **`Performance Log Users`** group. The mod runs inside `explorer.exe`, which is never elevated, so running Windhawk as admin does **not** help.
+  - Easiest: right-click the island > **Enable real game FPS** (one UAC prompt), then sign out and back in.
+  - Or, in an **elevated PowerShell** (works on non-English Windows too):
+    ```powershell
+    Add-LocalGroupMember -SID 'S-1-5-32-559' -Member "$env:USERDOMAIN\$env:USERNAME"
+    ```
+    (The old `net localgroup ... "%USERNAME%"` line only works in cmd.exe; in PowerShell `%USERNAME%` is not expanded, so it silently fails.)
+  - Without permission the chip shows `FPS: setup` (strip: `N/A`) instead of faking a frame rate.
+- **On/off switch:** **Ctrl+Alt+H** (configurable in `Shortcuts`) or right-click > **Hardware monitor** turns hardware monitoring as a whole on or off. Off stops every CPU/GPU/RAM/disk/network/FPS reading, closes the performance counters and the ETW FPS session, frees their buffers, and hides the Hardware tab and the stats strip; a short "Hardware monitor off" pill confirms it. On brings the Hardware tab back without jumping to it. The state is remembered across restarts. Show or hide the stats strip itself from the right-click menu (**Show game overlay**).
 
 ### 4. Discord Phoenix (Sunbird) & Desktop (`Discord`)
+- **Collapsed pill:** while Discord runs, a Discord badge with your unread count or voice status sits in front of the clock and temperature (`CollapsedPillInfo`). The expanded clock tab shows the same summary above the time.
+- **Discord activity tab (`ActivityTab`):** a second Discord tab, only while Discord is running, listing recent DMs/mentions, the channel you're viewing, and voice details. Click it to focus Discord.
+- **Reliable alerts:** toasts are polled twice a second and bursts are merged (newest shown, "N new Discord messages"), Discord minimised to the tray is still detected, and with the Sunbird bridge every DM/mention raises an alert itself (deduplicated against the Windows toast).
 Every sub-feature is independently toggleable in Mod Settings:
 - **Tier 1 (OS & Window APIs — No Plugin Needed):**
   - Voice/mic activity detection (`phoenix.exe` / `discord*.exe`) and per-app `ISimpleAudioVolume` volume slider + mute on the Discord tab.
-  - Configurable Mute & Deafen shortcuts (`SendInput`), window-title channel/unread peek, Blurple (`#5865F2`) Discord notification highlight + click-to-focus, 1-click Webhook send buttons on Clipboard, Quick Lookup, File Tray, Achievements, and Discord tabs, plus **opt-in automatic milestone webhook posts** (`AutoWebhookMilestones` + `AutoWebhookRarityThreshold`) for Platinum or rare unlocks.
+  - **Mute & Deafen buttons**, shown while you're in a call. They press Discord's own Toggle Mute / Toggle Deafen shortcuts (default Ctrl+Shift+M / Ctrl+Shift+D, set under **Discord -> Mute shortcut / Deafen shortcut**) in the Discord window, then give focus back. With Discord closed to the tray they only work if those are global keybinds in Discord. The button state is tracked on the island, so it can drift if you also toggle in Discord itself.
+  - Window-title channel/unread peek, Blurple (`#5865F2`) Discord notification highlight + click-to-focus, 1-click Webhook send buttons on Clipboard, Quick Lookup, File Tray, Achievements, and Discord tabs, plus **opt-in automatic milestone webhook posts** (`AutoWebhookMilestones` + `AutoWebhookRarityThreshold`) for Platinum or rare unlocks.
 - **Tier 2 (Local RPC Pipe):**
   - Toggleable `SET_ACTIVITY` Rich Presence broadcaster (`\\.\pipe\discord-ipc-0..9`) for Focus Timer, **active game + session achievement unlocks** (`RichPresenceAchievements`), and SMTC playback (requires your Discord Application Client ID).
-- **Tier 3 (Sunbird Bridge):**
-  - Localhost WebSocket (`ws://127.0.0.1:6469/ws`) + HTTP (`POST /event`, `GET /poll`) bridge driving live voice channel participants, active speaker rings, 2-way Mute/Deafen/Leave buttons, priority Incoming Call Accept/Decline pills, and unread DM/mention previews.
-  - To enable: copy `sunbird-live-alerts-bridge/index.js` into your Sunbird plugins directory, reload plugins in Discord Phoenix, and enable **`Discord -> Tier 3 - Enable local Sunbird bridge`** in Mod Settings.
+- **Sunbird plugin (DM and mention alerts):**
+  - Localhost HTTP bridge (`POST /event` on `127.0.0.1:6469`) fed by the Live Alerts Bridge plugin.
+  - To enable: copy `sunbird-live-alerts-bridge/live-alerts-bridge.js` into `%LOCALAPPDATA%\DiscordPhoenix\sunbird\plugins\`, restart Discord Phoenix, and enable **`Discord -> DM and mention alerts (Sunbird plugin)`** in Mod Settings. The plugin needs `// @permissions gateway hooks http discord` (already in its header).
+  - Role pings are off by default. To get them for a few servers, open the plugin's settings in Discord Phoenix and put the server IDs in **Role ping servers** (Developer Mode -> right-click server -> Copy Server ID). **Only these roles** optionally limits that to specific role IDs.
+  - **Image previews (`Discord.AttachmentPreviews`: Off / DMs only / Everywhere, default DMs only):** the first attachment of a DM or mention shows as a thumbnail on the alert and in Recent messages. The plugin sends Discord's media-proxy link resized to about 160x120 (videos as a still frame, GIF/WebP as PNG); the island downloads only that, from Discord's own media hosts over HTTPS, capped at 512 KB and never the original file, on a background thread (at most 2 at once). Spoilers are never downloaded and show an eye icon; other files show a document icon. Each thumbnail is about 75 KB (at most 8, so about 0.6 MB) and all are freed when the island sleeps or the entry drops off the list.
+  - Sunbird's plugin API only exposes message and ready events, so through Sunbird the bridge delivers **new DMs and mentions**. Voice channel members, speaking rings and incoming-call pills need events Sunbird doesn't provide yet; voice activity is still detected from Windows audio.
 
 ---
 
