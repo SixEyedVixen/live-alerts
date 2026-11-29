@@ -2,7 +2,7 @@
 // @id              live-alerts
 // @name            Live Alerts
 // @description     Deeply customizable Windows HUD & alert overlay featuring live media, synced lyrics, ETW game FPS, Discord Phoenix (Sunbird) voice/calls, Exoplanetes achievement alerts, hardware stats, and deep-sleep idle parking.
-// @version         1.0.0
+// @version         2.3.0
 // @author          SixEyedVixen
 // @github          https://github.com/SixEyedVixen
 // @include         explorer.exe
