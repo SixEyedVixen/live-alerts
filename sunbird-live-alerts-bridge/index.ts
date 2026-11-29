@@ -39,9 +39,24 @@ declare const phoenix: any;
 
     let ws: any = null;
     let wsConnected = false;
-    let lastConnectAttempt = 0;
+    let nextConnectAttemptAt = 0;
     let backoffMs = 2000;
+    const MAX_BACKOFF_MS = 30000;
     let pollTimer: any = null;
+    let voicePushTimer: any = null;
+    let httpInFlight = false;
+    let unloaded = false;
+    const cleanups: Array<() => void> = [];
+
+    // Resolve fetch and WebSocket constructors once instead of re-binding on every event
+    const fetchFn: any =
+        typeof fetch === "function"
+            ? fetch
+            : typeof phx.fetch === "function"
+              ? phx.fetch.bind(phx)
+              : null;
+    const WsCtor: any = (globalThis as any).WebSocket ?? phx.WebSocket ?? null;
+    const hasWebSocket = typeof WsCtor === "function";
 
     // Local voice tracking state so incremental VOICE_STATE_UPDATE events produce complete snapshots
     let selfUserId = "";
@@ -56,66 +71,76 @@ declare const phoenix: any;
     const membersMap = new Map<string, { id: string; name: string; speaking: boolean; mute: boolean; deaf: boolean }>();
     let unreadCount = 0;
 
-    function getFetch(): any {
-        if (typeof fetch === "function") return fetch;
-        if (typeof phx.fetch === "function") return phx.fetch.bind(phx);
-        return null;
+    function bumpBackoff() {
+        backoffMs = Math.min(backoffMs * 2, MAX_BACKOFF_MS);
+        nextConnectAttemptAt = Date.now() + backoffMs;
     }
 
-    function sendHttpEvent(payload: Record<string, unknown>) {
-        const fn = getFetch();
-        if (!fn) return;
+    function resetBackoff() {
+        backoffMs = 2000;
+        nextConnectAttemptAt = 0;
+    }
+
+    function processCommandList(data: any) {
+        if (data && Array.isArray(data.commands)) {
+            for (let i = 0; i < data.commands.length; ++i) {
+                handleInboundCommand(data.commands[i]);
+            }
+        }
+    }
+
+    function sendHttpEvent(payload: Record<string, unknown>, urgent = false) {
+        if (!fetchFn || unloaded) return;
+        const now = Date.now();
+        // When Live Alerts is closed or deep-sleeping, avoid piling up doomed HTTP requests
+        if (!urgent && now < nextConnectAttemptAt) return;
         try {
-            fn(`${HTTP_BASE}/event`, {
+            fetchFn(`${HTTP_BASE}/event`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(payload),
             })
                 .then((res: any) => (res && typeof res.json === "function" ? res.json() : null))
                 .then((data: any) => {
-                    backoffMs = 2000;
-                    if (data && Array.isArray(data.commands)) {
-                        for (const c of data.commands) {
-                            handleInboundCommand(c);
-                        }
-                    }
+                    resetBackoff();
+                    processCommandList(data);
                 })
                 .catch(() => {
-                    backoffMs = Math.min(backoffMs * 2, 15000);
+                    bumpBackoff();
                 });
         } catch {
-            // Dynamic Island is closed or in Deep Sleep
+            // Live Alerts is closed or in Deep Sleep
+            bumpBackoff();
         }
     }
 
     function pollCommands() {
-        if (wsConnected) return;
-        const fn = getFetch();
-        if (!fn) return;
+        if (wsConnected || !fetchFn || httpInFlight || unloaded) return;
         const now = Date.now();
-        if (now - lastConnectAttempt < backoffMs) return;
-        lastConnectAttempt = now;
+        if (now < nextConnectAttemptAt) return;
+        nextConnectAttemptAt = now + backoffMs;
+        httpInFlight = true;
 
         try {
-            fn(`${HTTP_BASE}/poll`, { method: "GET" })
+            fetchFn(`${HTTP_BASE}/poll`, { method: "GET" })
                 .then((res: any) => (res && typeof res.json === "function" ? res.json() : null))
                 .then((data: any) => {
-                    backoffMs = 2000;
-                    if (data && Array.isArray(data.commands)) {
-                        for (const c of data.commands) {
-                            handleInboundCommand(c);
-                        }
-                    }
+                    httpInFlight = false;
+                    resetBackoff();
+                    processCommandList(data);
                 })
                 .catch(() => {
-                    backoffMs = Math.min(backoffMs * 2, 15000);
+                    httpInFlight = false;
+                    bumpBackoff();
                 });
         } catch {
-            // ignore
+            httpInFlight = false;
+            bumpBackoff();
         }
     }
 
-    function sendPayload(payload: Record<string, unknown>) {
+    function sendPayload(payload: Record<string, unknown>, urgent = false) {
+        if (unloaded) return;
         if (ws && wsConnected && ws.readyState === 1) {
             try {
                 ws.send(JSON.stringify(payload));
@@ -124,28 +149,42 @@ declare const phoenix: any;
                 wsConnected = false;
             }
         }
-        sendHttpEvent(payload);
+        sendHttpEvent(payload, urgent);
     }
 
     function connectWebSocket() {
-        const WS = (globalThis as any).WebSocket ?? phx.WebSocket;
-        if (typeof WS !== "function") {
+        if (!hasWebSocket || unloaded) {
             // Runtime has no WebSocket; HTTP POST/poll fallback stays active
             return;
         }
         if (ws && (ws.readyState === 0 || ws.readyState === 1)) {
             return;
         }
+        const now = Date.now();
+        if (now < nextConnectAttemptAt) {
+            return;
+        }
+        nextConnectAttemptAt = now + backoffMs;
+
         try {
-            ws = new WS(WS_URL);
-            ws.onopen = () => {
+            const socket = new WsCtor(WS_URL);
+            ws = socket;
+            socket.onopen = () => {
+                if (unloaded) {
+                    try {
+                        socket.close?.();
+                    } catch {
+                        // ignore
+                    }
+                    return;
+                }
                 wsConnected = true;
-                backoffMs = 2000;
+                resetBackoff();
                 logInfo("WebSocket connected to Live Alerts");
-                sendPayload({ type: "hello", client: "phoenix-sunbird", version: "1.0.0" });
-                pushVoiceSnapshot();
+                sendPayload({ type: "hello", client: "phoenix-sunbird", version: "1.0.0" }, true);
+                pushVoiceSnapshot(true);
             };
-            ws.onmessage = (evt: any) => {
+            socket.onmessage = (evt: any) => {
                 try {
                     const msg = JSON.parse(String(evt?.data ?? evt ?? "{}"));
                     if (msg && typeof msg.cmd === "string") {
@@ -155,15 +194,23 @@ declare const phoenix: any;
                     // ignore malformed inbound frame
                 }
             };
-            ws.onclose = () => {
+            socket.onclose = () => {
+                const wasOpen = wsConnected;
                 wsConnected = false;
-                ws = null;
+                if (ws === socket) ws = null;
+                if (wasOpen) {
+                    // Closed cleanly or entered Deep Sleep: start backoff cleanly
+                    nextConnectAttemptAt = Date.now() + backoffMs;
+                } else {
+                    bumpBackoff();
+                }
             };
-            ws.onerror = () => {
+            socket.onerror = () => {
                 wsConnected = false;
             };
         } catch {
             wsConnected = false;
+            bumpBackoff();
         }
     }
 
@@ -200,7 +247,16 @@ declare const phoenix: any;
         }
     }
 
-    function pushVoiceSnapshot() {
+    function emitVoiceSnapshotNow() {
+        if (voicePushTimer !== null) {
+            clearTimeout(voicePushTimer);
+            voicePushTimer = null;
+        }
+        const members: Array<{ id: string; name: string; speaking: boolean; mute: boolean; deaf: boolean }> = [];
+        for (const m of membersMap.values()) {
+            members.push(m);
+            if (members.length >= 8) break;
+        }
         sendPayload({
             type: "voice_state",
             connected: voiceState.connected,
@@ -208,8 +264,21 @@ declare const phoenix: any;
             guildName: voiceState.guildName,
             selfMute: voiceState.selfMute,
             selfDeaf: voiceState.selfDeaf,
-            members: Array.from(membersMap.values()).slice(0, 8),
+            members,
         });
+    }
+
+    function pushVoiceSnapshot(immediate = false) {
+        if (immediate) {
+            emitVoiceSnapshotNow();
+            return;
+        }
+        // Coalesce rapid member-sync bursts when joining a populated voice channel
+        if (voicePushTimer !== null) return;
+        voicePushTimer = setTimeout(() => {
+            voicePushTimer = null;
+            emitVoiceSnapshotNow();
+        }, 40);
     }
 
     function resolveSelfId(): string {
@@ -264,31 +333,58 @@ declare const phoenix: any;
             const signal = gw[camelName] ?? gw[upperName];
             if (signal) {
                 if (typeof signal.addListener === "function") {
-                    signal.addListener(handler);
+                    const ret = signal.addListener(handler);
+                    if (typeof ret === "function") cleanups.push(ret);
+                    else if (typeof signal.removeListener === "function") cleanups.push(() => signal.removeListener(handler));
                     return;
                 }
                 if (typeof signal.subscribe === "function") {
-                    signal.subscribe(handler);
+                    const sub = signal.subscribe(handler);
+                    if (typeof sub === "function") cleanups.push(sub);
+                    else if (sub && typeof sub.unsubscribe === "function") cleanups.push(() => sub.unsubscribe());
                     return;
                 }
                 if (typeof signal.on === "function") {
                     signal.on(handler);
+                    if (typeof signal.off === "function") cleanups.push(() => signal.off(handler));
                     return;
                 }
                 if (typeof signal === "function") {
-                    signal(handler);
+                    const ret = signal(handler);
+                    if (typeof ret === "function") cleanups.push(ret);
                     return;
                 }
             }
             if (typeof gw.on === "function") {
                 gw.on(upperName, handler);
                 gw.on(camelName, handler);
+                if (typeof gw.off === "function") {
+                    cleanups.push(() => {
+                        gw.off(upperName, handler);
+                        gw.off(camelName, handler);
+                    });
+                } else if (typeof gw.removeListener === "function") {
+                    cleanups.push(() => {
+                        gw.removeListener(upperName, handler);
+                        gw.removeListener(camelName, handler);
+                    });
+                }
             } else if (typeof gw.addEventListener === "function") {
                 gw.addEventListener(upperName, handler);
+                if (typeof gw.removeEventListener === "function") {
+                    cleanups.push(() => gw.removeEventListener(upperName, handler));
+                }
             }
         } catch (err) {
             logWarn(`Failed subscribing to ${camelName}: ${String(err)}`);
         }
+    }
+
+    function listContainsId(list: any[], targetId: string): boolean {
+        for (let i = 0; i < list.length; ++i) {
+            if (String(list[i]) === targetId) return true;
+        }
+        return false;
     }
 
     // 1. Voice state changes (join, leave, channel member sync, self mute/deafen)
@@ -310,26 +406,30 @@ declare const phoenix: any;
                 };
                 membersMap.clear();
             } else {
-                const channelChanged = voiceState.channelId !== String(chanId);
+                const chanStr = String(chanId);
+                const channelChanged = voiceState.channelId !== chanStr;
                 if (channelChanged) membersMap.clear();
-                const meta = resolveChannelMeta(String(chanId));
+                const meta = channelChanged
+                    ? resolveChannelMeta(chanStr)
+                    : { channelName: voiceState.channelName, guildName: voiceState.guildName };
                 voiceState = {
                     connected: true,
-                    channelId: String(chanId),
+                    channelId: chanStr,
                     channelName: meta.channelName || "Voice Channel",
                     guildName: meta.guildName,
                     selfMute: Boolean(ev.self_mute ?? ev.selfMute),
                     selfDeaf: Boolean(ev.self_deaf ?? ev.selfDeaf),
                 };
+                const prevSelf = membersMap.get(myId);
                 membersMap.set(myId, {
                     id: myId,
-                    name: resolveDisplayName(myId, ev.member),
-                    speaking: false,
+                    name: prevSelf?.name || resolveDisplayName(myId, ev.member),
+                    speaking: prevSelf?.speaking ?? false,
                     mute: voiceState.selfMute || Boolean(ev.mute),
                     deaf: voiceState.selfDeaf || Boolean(ev.deaf),
                 });
             }
-            pushVoiceSnapshot();
+            pushVoiceSnapshot(true);
             return;
         }
 
@@ -337,17 +437,23 @@ declare const phoenix: any;
 
         if (String(chanId) === voiceState.channelId && userId) {
             const prev = membersMap.get(userId);
+            const name = resolveDisplayName(userId, ev.member);
+            const mute = Boolean(ev.self_mute ?? ev.selfMute ?? ev.mute);
+            const deaf = Boolean(ev.self_deaf ?? ev.selfDeaf ?? ev.deaf);
+            if (prev && prev.name === name && prev.mute === mute && prev.deaf === deaf) {
+                return;
+            }
             membersMap.set(userId, {
                 id: userId,
-                name: resolveDisplayName(userId, ev.member),
+                name,
                 speaking: prev?.speaking ?? false,
-                mute: Boolean(ev.self_mute ?? ev.selfMute ?? ev.mute),
-                deaf: Boolean(ev.self_deaf ?? ev.selfDeaf ?? ev.deaf),
+                mute,
+                deaf,
             });
-            pushVoiceSnapshot();
+            pushVoiceSnapshot(false);
         } else if (userId && membersMap.has(userId)) {
             membersMap.delete(userId);
-            pushVoiceSnapshot();
+            pushVoiceSnapshot(false);
         }
     });
 
@@ -358,7 +464,10 @@ declare const phoenix: any;
         const speaking = Boolean(ev.speaking);
         if (!userId) return;
         const m = membersMap.get(userId);
-        if (m) m.speaking = speaking;
+        if (m) {
+            if (m.speaking === speaking) return;
+            m.speaking = speaking;
+        }
         sendPayload({ type: "speaking", userId, speaking });
     });
 
@@ -366,19 +475,23 @@ declare const phoenix: any;
     subscribeGateway("callCreate", "CALL_CREATE", (ev: any) => {
         if (!ev) return;
         const chanId = String(ev.channel_id ?? ev.channelId ?? "");
-        const meta = resolveChannelMeta(chanId);
-        const caller = String(ev.caller_name ?? meta.channelName ?? "Incoming Call").replace(/^@/, "");
         const myId = resolveSelfId();
         const ringingList: any[] = Array.isArray(ev.ringing) ? ev.ringing : [];
-        const isRingingMe = ringingList.length === 0 || !myId || ringingList.map(String).includes(myId);
+        const isRingingMe = ringingList.length === 0 || !myId || listContainsId(ringingList, myId);
         if (!isRingingMe) return;
 
-        sendPayload({
-            type: "incoming_call",
-            active: true,
-            caller,
-            channelId: chanId,
-        });
+        const meta = resolveChannelMeta(chanId);
+        const caller = String(ev.caller_name ?? meta.channelName ?? "Incoming Call").replace(/^@/, "");
+
+        sendPayload(
+            {
+                type: "incoming_call",
+                active: true,
+                caller,
+                channelId: chanId,
+            },
+            true
+        );
     });
 
     subscribeGateway("callUpdate", "CALL_UPDATE", (ev: any) => {
@@ -386,14 +499,14 @@ declare const phoenix: any;
         const chanId = String(ev.channel_id ?? ev.channelId ?? "");
         const myId = resolveSelfId();
         const ringingList: any[] = Array.isArray(ev.ringing) ? ev.ringing : [];
-        if (myId && !ringingList.map(String).includes(myId)) {
-            sendPayload({ type: "incoming_call", active: false, channelId: chanId });
+        if (myId && !listContainsId(ringingList, myId)) {
+            sendPayload({ type: "incoming_call", active: false, channelId: chanId }, true);
         }
     });
 
     subscribeGateway("callDelete", "CALL_DELETE", (ev: any) => {
         const chanId = String(ev?.channel_id ?? ev?.channelId ?? "");
-        sendPayload({ type: "incoming_call", active: false, channelId: chanId });
+        sendPayload({ type: "incoming_call", active: false, channelId: chanId }, true);
     });
 
     // 4. Unread DM & mention previews
@@ -434,25 +547,49 @@ declare const phoenix: any;
     });
 
     // Initial connection + reconnect / command poll loop
-    sendPayload({ type: "hello", client: "phoenix-sunbird", version: "1.0.0" });
-    connectWebSocket();
+    if (hasWebSocket) {
+        connectWebSocket();
+    } else {
+        sendPayload({ type: "hello", client: "phoenix-sunbird", version: "1.0.0" }, true);
+    }
 
     pollTimer = setInterval(() => {
         if (!wsConnected) {
-            connectWebSocket();
-            pollCommands();
+            if (hasWebSocket) {
+                connectWebSocket();
+            } else {
+                pollCommands();
+            }
         }
-    }, 1000);
+    }, 2000);
 
     // Optional unload hook if Sunbird supports plugin teardown
     if (typeof phx.onUnload === "function") {
         phx.onUnload(() => {
-            if (pollTimer !== null) clearInterval(pollTimer);
+            unloaded = true;
+            if (pollTimer !== null) {
+                clearInterval(pollTimer);
+                pollTimer = null;
+            }
+            if (voicePushTimer !== null) {
+                clearTimeout(voicePushTimer);
+                voicePushTimer = null;
+            }
+            for (const fn of cleanups) {
+                try {
+                    fn();
+                } catch {
+                    // ignore
+                }
+            }
+            cleanups.length = 0;
             try {
                 ws?.close?.();
             } catch {
                 // ignore
             }
+            ws = null;
+            wsConnected = false;
         });
     }
 

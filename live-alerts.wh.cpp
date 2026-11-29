@@ -6818,7 +6818,9 @@ float SampleAudioAmplitude(BYTE* data, UINT32 frames, WAVEFORMATEX* format) {
 // fill the visualizer. Only ever touched from the audio thread.
 struct SpectrumAnalyzer {
     static constexpr size_t kWindow = 1024;
+    static constexpr size_t kWindowMask = kWindow - 1;
     static constexpr size_t kHop = 512;
+    static_assert((kWindow & kWindowMask) == 0, "kWindow must be power of 2");
 
     static constexpr int kLog2Window = 10;  // kWindow == 1 << 10
 
@@ -6826,6 +6828,7 @@ struct SpectrumAnalyzer {
     float window[kWindow]{};
     float twCos[kWindow / 2]{};
     float twSin[kWindow / 2]{};
+    float tiltTable[kSpectrumBands]{};
     uint16_t bitRev[kWindow]{};
     int   binLo[kSpectrumBands]{};  // FFT bins covered by each band, [lo, hi)
     int   binHi[kSpectrumBands]{};
@@ -6855,6 +6858,9 @@ struct SpectrumAnalyzer {
                     }
                 }
                 bitRev[i] = static_cast<uint16_t>(r);
+            }
+            for (int b = 0; b < kSpectrumBands; ++b) {
+                tiltTable[b] = 1.0f + 2.2f * static_cast<float>(b) / (kSpectrumBands - 1);
             }
             windowReady = true;
         }
@@ -6910,36 +6916,35 @@ struct SpectrumAnalyzer {
         float re[kWindow];
         float im[kWindow];
         for (size_t i = 0; i < kWindow; ++i) {
-            re[i] = ring[(write + i) % kWindow] * window[i];
+            re[i] = ring[(write + i) & kWindowMask] * window[i];
             im[i] = 0.0f;
         }
         Fft(re, im);
         float peak = 0.0f;
         float raw[kSpectrumBands];
+        constexpr float kNormFactor = 4.0f / static_cast<float>(kWindow);
         for (int b = 0; b < kSpectrumBands; ++b) {
             float sum = 0.0f, mx = 0.0f;
-            for (int k = binLo[b]; k < binHi[b]; ++k) {
+            const int lo = binLo[b];
+            const int hi = binHi[b];
+            for (int k = lo; k < hi; ++k) {
                 const float p = re[k] * re[k] + im[k] * im[k];
                 sum += p;
-                mx = std::max(mx, p);
+                if (p > mx) mx = p;
             }
             // Half mean, half strongest bin: broadband energy still counts, but a
             // single strong partial is not averaged away.
-            const float power = 0.5f * (sum / static_cast<float>(binHi[b] - binLo[b])) + 0.5f * mx;
+            const float power = 0.5f * (sum / static_cast<float>(hi - lo)) + 0.5f * mx;
             // 4/kWindow normalises a Hann-windowed sinusoid back to ~its amplitude.
-            float amp = std::sqrt(power) * (4.0f / kWindow);
-            // Music has a steep spectral tilt; lift the highs so they stay visible.
-            const float tilt = 1.0f + 2.2f * static_cast<float>(b) / (kSpectrumBands - 1);
-            amp *= tilt;
+            const float amp = std::sqrt(power) * kNormFactor * tiltTable[b];
             raw[b] = amp;
-            peak = std::max(peak, amp);
+            if (amp > peak) peak = amp;
         }
         agc = std::max(peak, agc * 0.9985f);
         const float norm = 1.0f / std::max(agc, 0.02f);
+        const float silenceGate = Clamp(peak * 40.0f, 0.0f, 1.0f);
         for (int b = 0; b < kSpectrumBands; ++b) {
-            float v = std::sqrt(Clamp(raw[b] * norm, 0.0f, 1.0f));
-            // Silence must stay silent even though the auto-gain is boosted.
-            v *= Clamp(peak * 40.0f, 0.0f, 1.0f);
+            const float v = std::sqrt(Clamp(raw[b] * norm, 0.0f, 1.0f)) * silenceGate;
             smooth[b] += (v > smooth[b] ? 0.65f : 0.14f) * (v - smooth[b]);
         }
     }
@@ -6962,22 +6967,35 @@ struct SpectrumAnalyzer {
 
         Configure(static_cast<float>(format->nSamplesPerSec));
         const UINT32 ch = format->nChannels;
+        const float invCh = 1.0f / static_cast<float>(ch);
+        constexpr float kInv32768 = 1.0f / 32768.0f;
         bool produced = false;
-        for (UINT32 f = 0; f < frames; ++f) {
-            float mono = 0.0f;
-            if (isFloat) {
-                const float* p = reinterpret_cast<const float*>(data) + static_cast<size_t>(f) * ch;
-                for (UINT32 c = 0; c < ch; ++c) mono += p[c];
-            } else {
-                const int16_t* p = reinterpret_cast<const int16_t*>(data) + static_cast<size_t>(f) * ch;
-                for (UINT32 c = 0; c < ch; ++c) mono += p[c] / 32768.0f;
+        if (isFloat) {
+            const float* src = reinterpret_cast<const float*>(data);
+            for (UINT32 f = 0; f < frames; ++f, src += ch) {
+                float mono = 0.0f;
+                for (UINT32 c = 0; c < ch; ++c) mono += src[c];
+                ring[write] = mono * invCh;
+                write = (write + 1) & kWindowMask;
+                if (++sinceHop >= kHop) {
+                    sinceHop = 0;
+                    Analyze();
+                    produced = true;
+                }
             }
-            ring[write] = mono / ch;
-            write = (write + 1) % kWindow;
-            if (++sinceHop >= kHop) {
-                sinceHop = 0;
-                Analyze();
-                produced = true;
+        } else {
+            const float scale = kInv32768 * invCh;
+            const int16_t* src = reinterpret_cast<const int16_t*>(data);
+            for (UINT32 f = 0; f < frames; ++f, src += ch) {
+                float mono = 0.0f;
+                for (UINT32 c = 0; c < ch; ++c) mono += static_cast<float>(src[c]);
+                ring[write] = mono * scale;
+                write = (write + 1) & kWindowMask;
+                if (++sinceHop >= kHop) {
+                    sinceHop = 0;
+                    Analyze();
+                    produced = true;
+                }
             }
         }
         return produced;
@@ -7004,35 +7022,40 @@ void DecayAndPublishSpectrum() {
     }
 }
 
-void PushWaveformSample(float amplitude) {
+void PushWaveformSamplesBatch(const float* amplitudes, size_t count) {
+    if (!amplitudes || count == 0) return;
     std::lock_guard lock(g_stateMutex);
+    const size_t wfSize = g_state.waveform.size();
+    float lastVal = (g_state.waveformWrite > 0)
+        ? g_state.waveform[(g_state.waveformWrite - 1) % wfSize]
+        : 0.0f;
 
-    float lastVal = 0.0f;
-    if (g_state.waveformWrite > 0) {
-        lastVal = g_state.waveform[(g_state.waveformWrite - 1) % g_state.waveform.size()];
+    for (size_t i = 0; i < count; ++i) {
+        const float amplitude = amplitudes[i];
+        // Quick snappy attack (0.7) for beats, smooth release (0.85) for decay.
+        const float smoothed = (amplitude > lastVal)
+            ? (lastVal * 0.3f + amplitude * 0.7f)
+            : (lastVal * 0.85f + amplitude * 0.15f);
+        g_state.waveform[g_state.waveformWrite % wfSize] = smoothed;
+        ++g_state.waveformWrite;
+        lastVal = smoothed;
     }
-
-    // Apply an attack/release envelope (Exponential Moving Average)
-    // Quick snappy attack (0.7) for beats, buttery smooth release (0.85) for decay.
-    float smoothed;
-    if (amplitude > lastVal) {
-        smoothed = lastVal * 0.3f + amplitude * 0.7f;
-    } else {
-        smoothed = lastVal * 0.85f + amplitude * 0.15f;
-    }
-
-    g_state.waveform[g_state.waveformWrite % g_state.waveform.size()] = smoothed;
-    ++g_state.waveformWrite;
 }
 
-void PushAudioChunks(BYTE* data, UINT32 frames, WAVEFORMATEX* format) {
+void PushWaveformSample(float amplitude) {
+    PushWaveformSamplesBatch(&amplitude, 1);
+}
+
+// Processes a WASAPI capture buffer for both spectrum and waveform, returning
+// the peak chunk amplitude so AudioThreadProc does not rescan the entire buffer.
+float PushAudioChunks(BYTE* data, UINT32 frames, WAVEFORMATEX* format) {
     if (g_spectrumBandsNeeded.load(std::memory_order_relaxed) &&
         g_spectrumAnalyzer.Feed(data, frames, format)) {
         PublishSpectrumBands();
     }
     if (!data || !frames || !format || !format->nChannels) {
         PushWaveformSample(0.0f);
-        return;
+        return 0.0f;
     }
 
     constexpr UINT32 chunkFrames = 64;
@@ -7046,9 +7069,15 @@ void PushAudioChunks(BYTE* data, UINT32 frames, WAVEFORMATEX* format) {
     const bool is16 = format->wBitsPerSample == 16;
 
     if (!isFloat && !is16) {
-        PushWaveformSample(SampleAudioAmplitude(data, frames, format));
-        return;
+        const float amp = SampleAudioAmplitude(data, frames, format);
+        PushWaveformSample(amp);
+        return amp;
     }
+
+    float batch[64];
+    size_t batchCount = 0;
+    float peakAmp = 0.0f;
+    constexpr double kInv32768 = 1.0 / 32768.0;
 
     for (UINT32 frame = 0; frame < frames; frame += chunkFrames) {
         const UINT32 chunk = std::min(chunkFrames, frames - frame);
@@ -7057,21 +7086,31 @@ void PushAudioChunks(BYTE* data, UINT32 frames, WAVEFORMATEX* format) {
         const size_t start = static_cast<size_t>(frame) * channels;
 
         if (isFloat) {
-            auto* f = reinterpret_cast<float*>(data);
+            const float* f = reinterpret_cast<const float*>(data) + start;
             for (size_t i = 0; i < samples; ++i) {
-                const double v = f[start + i];
+                const double v = f[i];
                 sum += v * v;
             }
         } else {
-            auto* s = reinterpret_cast<int16_t*>(data);
+            const int16_t* s = reinterpret_cast<const int16_t*>(data) + start;
             for (size_t i = 0; i < samples; ++i) {
-                const double v = s[start + i] / 32768.0;
+                const double v = static_cast<double>(s[i]) * kInv32768;
                 sum += v * v;
             }
         }
 
-        PushWaveformSample(Clamp(static_cast<float>(std::sqrt(sum / samples) * 4.0), 0.0f, 1.0f));
+        const float amp = Clamp(static_cast<float>(std::sqrt(sum / static_cast<double>(samples)) * 4.0), 0.0f, 1.0f);
+        if (amp > peakAmp) peakAmp = amp;
+        batch[batchCount++] = amp;
+        if (batchCount == ARRAYSIZE(batch)) {
+            PushWaveformSamplesBatch(batch, batchCount);
+            batchCount = 0;
+        }
     }
+    if (batchCount > 0) {
+        PushWaveformSamplesBatch(batch, batchCount);
+    }
+    return peakAmp;
 }
 
 // --- Weather Fetching Helpers ---
@@ -8858,8 +8897,7 @@ DWORD WINAPI AudioThreadProc(void*) {
                 lastPacketTime = NowSeconds();
 
                 if (!(flags & AUDCLNT_BUFFERFLAGS_SILENT)) {
-                    amplitude = std::max(amplitude, SampleAudioAmplitude(data, frames, mixFormat));
-                    PushAudioChunks(data, frames, mixFormat);
+                    amplitude = std::max(amplitude, PushAudioChunks(data, frames, mixFormat));
                 } else {
                     PushWaveformSample(0.0f);
                     DecayAndPublishSpectrum();
@@ -8985,23 +9023,27 @@ static int GetGpuUsage() {
 
     PdhCollectQueryData(g_gpuQuery);
 
-    DWORD bufferSize = 0;
+    static std::vector<BYTE> s_gpuBuf(32768);
+    DWORD bufferSize = static_cast<DWORD>(s_gpuBuf.size());
     DWORD itemCount = 0;
-    PdhGetFormattedCounterArrayW(g_gpuCounter, PDH_FMT_DOUBLE, &bufferSize, &itemCount, NULL);
-
-    if (bufferSize > 0) {
-        std::vector<BYTE> buffer(bufferSize);
-        PDH_FMT_COUNTERVALUE_ITEM_W* items = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buffer.data());
-
-        if (PdhGetFormattedCounterArrayW(g_gpuCounter, PDH_FMT_DOUBLE, &bufferSize, &itemCount, items) == ERROR_SUCCESS) {
-            double total = 0;
-            for (DWORD i = 0; i < itemCount; i++) {
-                if (items[i].szName && wcsstr(items[i].szName, L"engtype_3D")) {
-                    total += items[i].FmtValue.doubleValue;
-                }
+    PDH_STATUS st = PdhGetFormattedCounterArrayW(
+        g_gpuCounter, PDH_FMT_DOUBLE, &bufferSize, &itemCount,
+        reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(s_gpuBuf.data()));
+    if (st == PDH_MORE_DATA && bufferSize > 0) {
+        s_gpuBuf.resize(bufferSize);
+        st = PdhGetFormattedCounterArrayW(
+            g_gpuCounter, PDH_FMT_DOUBLE, &bufferSize, &itemCount,
+            reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(s_gpuBuf.data()));
+    }
+    if (st == ERROR_SUCCESS) {
+        const auto* items = reinterpret_cast<const PDH_FMT_COUNTERVALUE_ITEM_W*>(s_gpuBuf.data());
+        double total = 0.0;
+        for (DWORD i = 0; i < itemCount; ++i) {
+            if (items[i].szName && wcsstr(items[i].szName, L"engtype_3D")) {
+                total += items[i].FmtValue.doubleValue;
             }
-            return ClampInt(static_cast<int>(total), 0, 100);
         }
+        return ClampInt(static_cast<int>(total), 0, 100);
     }
     return 0;
 }
@@ -9028,24 +9070,28 @@ static void GetNetworkUsage(float& outUpMbps, float& outDownMbps) {
 
     PdhCollectQueryData(g_netQuery);
 
+    static std::vector<BYTE> s_netBuf(8192);
     auto getSum = [](PDH_HCOUNTER counter) -> double {
-        DWORD bufferSize = 0;
+        DWORD bufferSize = static_cast<DWORD>(s_netBuf.size());
         DWORD itemCount = 0;
-        PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &bufferSize, &itemCount, NULL);
-        if (bufferSize > 0) {
-            std::vector<BYTE> buffer(bufferSize);
-            PDH_FMT_COUNTERVALUE_ITEM_W* items = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buffer.data());
-            if (PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &bufferSize, &itemCount, items) == ERROR_SUCCESS) {
-                double total = 0;
-                for (DWORD i = 0; i < itemCount; i++) {
-                    if (items[i].szName) {
-                        if (wcsstr(items[i].szName, L"Loopback") == nullptr) {
-                            total += items[i].FmtValue.doubleValue;
-                        }
-                    }
+        PDH_STATUS st = PdhGetFormattedCounterArrayW(
+            counter, PDH_FMT_DOUBLE, &bufferSize, &itemCount,
+            reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(s_netBuf.data()));
+        if (st == PDH_MORE_DATA && bufferSize > 0) {
+            s_netBuf.resize(bufferSize);
+            st = PdhGetFormattedCounterArrayW(
+                counter, PDH_FMT_DOUBLE, &bufferSize, &itemCount,
+                reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(s_netBuf.data()));
+        }
+        if (st == ERROR_SUCCESS) {
+            const auto* items = reinterpret_cast<const PDH_FMT_COUNTERVALUE_ITEM_W*>(s_netBuf.data());
+            double total = 0.0;
+            for (DWORD i = 0; i < itemCount; ++i) {
+                if (items[i].szName && wcsstr(items[i].szName, L"Loopback") == nullptr) {
+                    total += items[i].FmtValue.doubleValue;
                 }
-                return total;
             }
+            return total;
         }
         return 0.0;
     };
@@ -9278,12 +9324,16 @@ std::atomic<bool> g_active{false};
 std::atomic<bool> g_accessDenied{false};
 std::atomic<DWORD> g_targetPid{0};
 std::atomic_flag g_ringLock = ATOMIC_FLAG_INIT;
-std::array<int64_t, 512> g_timestamps{};
+constexpr size_t kRingSize = 512;
+constexpr size_t kRingMask = kRingSize - 1;
+static_assert((kRingSize & kRingMask) == 0, "ETW timestamp ring must be power of 2");
+std::array<int64_t, kRingSize> g_timestamps{};
 size_t g_writePos = 0;
 size_t g_count = 0;
 
 void ResetRing() {
     while (g_ringLock.test_and_set(std::memory_order_acquire)) {
+        YieldProcessor();
     }
     g_writePos = 0;
     g_count = 0;
@@ -9292,10 +9342,11 @@ void ResetRing() {
 
 void PushTimestamp(int64_t qpc) {
     while (g_ringLock.test_and_set(std::memory_order_acquire)) {
+        YieldProcessor();
     }
     g_timestamps[g_writePos] = qpc;
-    g_writePos = (g_writePos + 1) % g_timestamps.size();
-    if (g_count < g_timestamps.size()) {
+    g_writePos = (g_writePos + 1) & kRingMask;
+    if (g_count < kRingSize) {
         ++g_count;
     }
     g_ringLock.clear(std::memory_order_release);
@@ -9327,15 +9378,18 @@ VOID WINAPI EventRecordCallback(PEVENT_RECORD rec) {
     if (!rec || !g_active.load(std::memory_order_relaxed)) {
         return;
     }
-    const GUID& pid = rec->EventHeader.ProviderId;
-    const USHORT eid = rec->EventHeader.EventDescriptor.Id;
-    const bool isDxgiPresent = (IsEqualGUID(pid, kDxgiProviderGuid) && eid == 42);
-    const bool isD3d9Present = (IsEqualGUID(pid, kD3d9ProviderGuid) && eid == 1);
-    if (!isDxgiPresent && !isD3d9Present) {
+    // Filter by PID first: rejects non-target process events with a single integer compare
+    const DWORD wanted = g_targetPid.load(std::memory_order_relaxed);
+    if (wanted == 0 || rec->EventHeader.ProcessId != wanted) {
         return;
     }
-    const DWORD wanted = g_targetPid.load(std::memory_order_relaxed);
-    if (wanted != 0 && rec->EventHeader.ProcessId == wanted) {
+    const USHORT eid = rec->EventHeader.EventDescriptor.Id;
+    if (eid != 42 && eid != 1) {
+        return;
+    }
+    const GUID& pid = rec->EventHeader.ProviderId;
+    if ((eid == 42 && IsEqualGUID(pid, kDxgiProviderGuid)) ||
+        (eid == 1 && IsEqualGUID(pid, kD3d9ProviderGuid))) {
         PushTimestamp(rec->EventHeader.TimeStamp.QuadPart);
     }
 }
@@ -9406,24 +9460,28 @@ int ComputeFps() {
     if (!g_active.load(std::memory_order_relaxed)) {
         return -1;
     }
-    LARGE_INTEGER freq = {};
-    LARGE_INTEGER now = {};
-    QueryPerformanceFrequency(&freq);
-    QueryPerformanceCounter(&now);
-    if (freq.QuadPart <= 0) {
+    static const int64_t s_qpcFreq = []() {
+        LARGE_INTEGER f = {};
+        QueryPerformanceFrequency(&f);
+        return f.QuadPart;
+    }();
+    if (s_qpcFreq <= 0) {
         return -1;
     }
+    LARGE_INTEGER now = {};
+    QueryPerformanceCounter(&now);
 
-    const int64_t cutoff = now.QuadPart - freq.QuadPart;
+    const int64_t cutoff = now.QuadPart - s_qpcFreq;
     int64_t oldest = INT64_MAX;
     int64_t newest = INT64_MIN;
     int count = 0;
 
     while (g_ringLock.test_and_set(std::memory_order_acquire)) {
+        YieldProcessor();
     }
+    const size_t start = (g_writePos + kRingSize - g_count) & kRingMask;
     for (size_t i = 0; i < g_count; ++i) {
-        const size_t idx = (g_writePos + g_timestamps.size() - g_count + i) % g_timestamps.size();
-        const int64_t ts = g_timestamps[idx];
+        const int64_t ts = g_timestamps[(start + i) & kRingMask];
         if (ts >= cutoff && ts <= now.QuadPart) {
             if (ts < oldest) oldest = ts;
             if (ts > newest) newest = ts;
@@ -9435,7 +9493,7 @@ int ComputeFps() {
     if (count < 2 || newest <= oldest) {
         return -1;
     }
-    const double spanSec = static_cast<double>(newest - oldest) / static_cast<double>(freq.QuadPart);
+    const double spanSec = static_cast<double>(newest - oldest) / static_cast<double>(s_qpcFreq);
     if (spanSec <= 0.001) {
         return -1;
     }
@@ -10318,7 +10376,8 @@ void ParseWindowTitlePeek(const std::wstring& raw, int* outUnread, std::wstring*
 
 // Shared Core Audio walker for Discord / Phoenix sessions.
 template <typename Fn>
-void ForEachDiscordAudioSession(IMMDeviceEnumerator* enumerator, EDataFlow flow, ERole role, Fn&& fn) {
+void ForEachDiscordAudioSession(IMMDeviceEnumerator* enumerator, EDataFlow flow, ERole role, Fn&& fn,
+                                std::unordered_map<DWORD, bool>* sharedPidCache = nullptr) {
     if (!enumerator) return;
     ComPtr<IMMDevice> device;
     if (FAILED(enumerator->GetDefaultAudioEndpoint(flow, role, &device)) || !device) return;
@@ -10332,7 +10391,8 @@ void ForEachDiscordAudioSession(IMMDeviceEnumerator* enumerator, EDataFlow flow,
 
     int count = 0;
     sessions->GetCount(&count);
-    std::unordered_map<DWORD, bool> pidCache;
+    std::unordered_map<DWORD, bool> localPidCache;
+    auto& pidCache = sharedPidCache ? *sharedPidCache : localPidCache;
     for (int i = 0; i < count; ++i) {
         ComPtr<IAudioSessionControl> ctrl;
         if (FAILED(sessions->GetSession(i, &ctrl)) || !ctrl) continue;
@@ -10358,9 +10418,58 @@ void ForEachDiscordAudioSession(IMMDeviceEnumerator* enumerator, EDataFlow flow,
     }
 }
 
-void PollTier1State(const Settings& settings) {
+struct CachedDiscordWindow {
+    HWND hwnd = nullptr;
+    DWORD pid = 0;
+    bool isPhoenix = false;
+    double nextFullScanAt = 0.0;
+};
+
+void PollTier1State(const Settings& settings, IMMDeviceEnumerator* cachedEnumerator = nullptr,
+                    CachedDiscordWindow* winCache = nullptr, bool forceWindowScan = false) {
     DiscordWindowSearch winSearch;
-    EnumWindows(FindDiscordWindowProc, reinterpret_cast<LPARAM>(&winSearch));
+    const double now = NowSeconds();
+    bool hitCache = false;
+    if (winCache && winCache->hwnd && !forceWindowScan) {
+        if (IsWindow(winCache->hwnd) && IsWindowVisible(winCache->hwnd) && winCache->hwnd != g_hwnd) {
+            DWORD pid = 0;
+            GetWindowThreadProcessId(winCache->hwnd, &pid);
+            if (pid != 0 && pid == winCache->pid) {
+                wchar_t buf[256] = {};
+                if (GetWindowTextW(winCache->hwnd, buf, ARRAYSIZE(buf)) > 0) {
+                    winSearch.bestHwnd = winCache->hwnd;
+                    winSearch.isPhoenix = winCache->isPhoenix;
+                    winSearch.title = buf;
+                    hitCache = true;
+                }
+            }
+        }
+        if (!hitCache) {
+            winCache->hwnd = nullptr;
+            winCache->pid = 0;
+            winCache->isPhoenix = false;
+        }
+    }
+
+    if (!hitCache && (!winCache || forceWindowScan || now >= winCache->nextFullScanAt)) {
+        EnumWindows(FindDiscordWindowProc, reinterpret_cast<LPARAM>(&winSearch));
+        if (winCache) {
+            if (winSearch.bestHwnd) {
+                DWORD pid = 0;
+                GetWindowThreadProcessId(winSearch.bestHwnd, &pid);
+                winCache->hwnd = winSearch.bestHwnd;
+                winCache->pid = pid;
+                winCache->isPhoenix = winSearch.isPhoenix;
+                winCache->nextFullScanAt = now + 1.0;
+            } else {
+                winCache->hwnd = nullptr;
+                winCache->pid = 0;
+                winCache->isPhoenix = false;
+                // Back off full desktop window enumeration when Discord isn't open
+                winCache->nextFullScanAt = now + 3.0;
+            }
+        }
+    }
 
     bool running = (winSearch.bestHwnd != nullptr);
     bool isPhoenix = winSearch.isPhoenix;
@@ -10377,10 +10486,16 @@ void PollTier1State(const Settings& settings) {
     }
 
     if (settings.discordVoiceAudioDetect || settings.discordAppVolumeControl) {
-        ComPtr<IMMDeviceEnumerator> enumerator;
-        if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
-                                       IID_PPV_ARGS(&enumerator))) && enumerator) {
-            ForEachDiscordAudioSession(enumerator.Get(), eRender, eConsole,
+        ComPtr<IMMDeviceEnumerator> localEnum;
+        IMMDeviceEnumerator* enumerator = cachedEnumerator;
+        if (!enumerator &&
+            SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                       IID_PPV_ARGS(&localEnum)))) {
+            enumerator = localEnum.Get();
+        }
+        if (enumerator) {
+            std::unordered_map<DWORD, bool> sharedPidCache;
+            ForEachDiscordAudioSession(enumerator, eRender, eConsole,
                 [&](IAudioSessionControl* ctrl, IAudioSessionControl2*) {
                     running = true;
                     AudioSessionState st = AudioSessionStateInactive;
@@ -10400,17 +10515,19 @@ void PollTier1State(const Settings& settings) {
                             }
                         }
                     }
-                });
+                },
+                &sharedPidCache);
 
             if (settings.discordVoiceAudioDetect) {
-                ForEachDiscordAudioSession(enumerator.Get(), eCapture, eCommunications,
+                ForEachDiscordAudioSession(enumerator, eCapture, eCommunications,
                     [&](IAudioSessionControl* ctrl, IAudioSessionControl2*) {
                         running = true;
                         AudioSessionState st = AudioSessionStateInactive;
                         if (SUCCEEDED(ctrl->GetState(&st)) && st == AudioSessionStateActive) {
                             micActive = true;
                         }
-                    });
+                    },
+                    &sharedPidCache);
             }
         }
     }
@@ -10910,6 +11027,20 @@ bool SendWsFrame(SOCKET s, uint8_t opcode, const std::string& payload) {
     return true;
 }
 
+// Lightweight projection of SharedState for Tier 2 Rich Presence so
+// DiscordThreadProc never deep-copies the entire SharedState every tick.
+struct IpcStateView {
+    bool timerActive = false;
+    bool timerRunning = false;
+    bool timerIsBreak = false;
+    double timerEndsAt = 0.0;
+    bool mediaAvailable = false;
+    bool mediaPlaying = false;
+    std::wstring mediaTitle;
+    std::wstring mediaArtist;
+    std::wstring mediaSourceName;
+};
+
 // ── Tier 2: Discord Local IPC Rich Presence ──────────────────────────────────
 class IpcPresenceClient {
    public:
@@ -10925,7 +11056,7 @@ class IpcPresenceClient {
         hadActivity_ = false;
     }
 
-    void Sync(const Settings& settings, const SharedState& state, double now) {
+    void Sync(const Settings& settings, const IpcStateView& state, double now) {
         if (!settings.discordEnabled || !settings.discordRichPresenceEnabled ||
             settings.discordRichPresenceClientId.empty()) {
             if (hadActivity_) {
@@ -10948,21 +11079,21 @@ class IpcPresenceClient {
         }
 
         std::string activityJson;
-        if (settings.discordRichPresenceTimer && state.timer.active && state.timer.running) {
-            const int rem = std::max(0, static_cast<int>(std::ceil(state.timer.endsAt - now)));
+        if (settings.discordRichPresenceTimer && state.timerActive && state.timerRunning) {
+            const int rem = std::max(0, static_cast<int>(std::ceil(state.timerEndsAt - now)));
             const auto unixNow = std::chrono::duration_cast<std::chrono::seconds>(
                 std::chrono::system_clock::now().time_since_epoch()).count();
-            const std::string label = state.timer.isBreak ? "Break Timer" : "Focus Timer";
+            const std::string label = state.timerIsBreak ? "Break Timer" : "Focus Timer";
             char buf[512] = {};
             sprintf_s(buf,
                       "{\"details\":\"%s\",\"state\":\"Live Alerts\",\"timestamps\":{\"end\":%lld}}",
                       label.c_str(), static_cast<long long>(unixNow + rem));
             activityJson = buf;
-        } else if (settings.discordRichPresenceMedia && state.media.available &&
-                   state.media.playing && !state.media.title.empty()) {
-            std::string details = WideToUtf8(state.media.title);
+        } else if (settings.discordRichPresenceMedia && state.mediaAvailable &&
+                   state.mediaPlaying && !state.mediaTitle.empty()) {
+            std::string details = WideToUtf8(state.mediaTitle);
             std::string sub = WideToUtf8(
-                state.media.artist.empty() ? state.media.sourceName : state.media.artist);
+                state.mediaArtist.empty() ? state.mediaSourceName : state.mediaArtist);
             if (details.size() > 110) details.resize(110);
             if (sub.size() > 110) sub.resize(110);
             activityJson = "{\"details\":\"" + JsonEscapeUtf8(details) +
@@ -11078,14 +11209,30 @@ class BridgeServer {
         Start(port);
     }
 
+    HANDLE WaitHandle() const {
+        return (running_ && netEvent_ != WSA_INVALID_EVENT) ? static_cast<HANDLE>(netEvent_) : nullptr;
+    }
+
+    void ResetWaitHandle() {
+        if (netEvent_ != WSA_INVALID_EVENT) {
+            WSAResetEvent(netEvent_);
+        }
+    }
+
     void Stop() {
         if (client_ != INVALID_SOCKET) {
+            WSAEventSelect(client_, nullptr, 0);
             closesocket(client_);
             client_ = INVALID_SOCKET;
         }
         if (listen_ != INVALID_SOCKET) {
+            WSAEventSelect(listen_, nullptr, 0);
             closesocket(listen_);
             listen_ = INVALID_SOCKET;
+        }
+        if (netEvent_ != WSA_INVALID_EVENT) {
+            WSACloseEvent(netEvent_);
+            netEvent_ = WSA_INVALID_EVENT;
         }
         if (wsaStarted_) {
             WSACleanup();
@@ -11104,11 +11251,13 @@ class BridgeServer {
 
     void PollAndFlush() {
         if (!running_ || listen_ == INVALID_SOCKET) return;
+        ResetWaitHandle();
 
         // Accept new incoming HTTP or WebSocket connections (non-blocking).
         for (int accepts = 0; accepts < 4; ++accepts) {
             SOCKET s = accept(listen_, nullptr, nullptr);
             if (s == INVALID_SOCKET) break;
+            WSAEventSelect(s, nullptr, 0);
             u_long nb = 1;
             ioctlsocket(s, FIONBIO, &nb);
             HandleNewConnection(s);
@@ -11157,8 +11306,13 @@ class BridgeServer {
             Stop();
             return;
         }
-        u_long nb = 1;
-        ioctlsocket(s, FIONBIO, &nb);
+        netEvent_ = WSACreateEvent();
+        if (netEvent_ != WSA_INVALID_EVENT) {
+            WSAEventSelect(s, netEvent_, FD_ACCEPT);
+        } else {
+            u_long nb = 1;
+            ioctlsocket(s, FIONBIO, &nb);
+        }
         listen_ = s;
         port_ = port;
         running_ = true;
@@ -11167,6 +11321,7 @@ class BridgeServer {
 
     void CloseWsClient() {
         if (client_ != INVALID_SOCKET) {
+            WSAEventSelect(client_, nullptr, 0);
             closesocket(client_);
             client_ = INVALID_SOCKET;
         }
@@ -11235,6 +11390,9 @@ class BridgeServer {
                 send(s, resp.data(), static_cast<int>(resp.size()), 0);
                 CloseWsClient();
                 client_ = s;
+                if (netEvent_ != WSA_INVALID_EVENT) {
+                    WSAEventSelect(client_, netEvent_, FD_READ | FD_CLOSE);
+                }
                 {
                     std::lock_guard lock(g_stateMutex);
                     g_state.discord.tier3Connected = true;
@@ -11309,21 +11467,22 @@ class BridgeServer {
             }
         }
 
-        while (wsBuf_.size() >= 2) {
-            const uint8_t b0 = wsBuf_[0];
-            const uint8_t b1 = wsBuf_[1];
+        size_t offset = 0;
+        while (wsBuf_.size() - offset >= 2) {
+            const uint8_t b0 = wsBuf_[offset];
+            const uint8_t b1 = wsBuf_[offset + 1];
             const uint8_t opcode = b0 & 0x0F;
             const bool masked = (b1 & 0x80) != 0;
             uint64_t len = b1 & 0x7F;
             size_t headerLen = 2;
             if (len == 126) {
-                if (wsBuf_.size() < 4) break;
-                len = (static_cast<uint64_t>(wsBuf_[2]) << 8) | wsBuf_[3];
+                if (wsBuf_.size() - offset < 4) break;
+                len = (static_cast<uint64_t>(wsBuf_[offset + 2]) << 8) | wsBuf_[offset + 3];
                 headerLen = 4;
             } else if (len == 127) {
-                if (wsBuf_.size() < 10) break;
+                if (wsBuf_.size() - offset < 10) break;
                 len = 0;
-                for (int i = 0; i < 8; ++i) len = (len << 8) | wsBuf_[2 + i];
+                for (int i = 0; i < 8; ++i) len = (len << 8) | wsBuf_[offset + 2 + i];
                 headerLen = 10;
             }
             if (len > 65536) {
@@ -11332,15 +11491,20 @@ class BridgeServer {
             }
             const size_t maskLen = masked ? 4 : 0;
             const size_t total = headerLen + maskLen + static_cast<size_t>(len);
-            if (wsBuf_.size() < total) break;
+            if (wsBuf_.size() - offset < total) break;
 
-            std::string payload(static_cast<size_t>(len), '\0');
-            for (size_t i = 0; i < static_cast<size_t>(len); ++i) {
-                uint8_t byte = wsBuf_[headerLen + maskLen + i];
-                if (masked) byte ^= wsBuf_[headerLen + (i % 4)];
-                payload[i] = static_cast<char>(byte);
+            const size_t payloadLen = static_cast<size_t>(len);
+            std::string payload(payloadLen, '\0');
+            const uint8_t* dataPtr = wsBuf_.data() + offset + headerLen + maskLen;
+            if (masked) {
+                const uint8_t* maskPtr = wsBuf_.data() + offset + headerLen;
+                for (size_t i = 0; i < payloadLen; ++i) {
+                    payload[i] = static_cast<char>(dataPtr[i] ^ maskPtr[i & 3]);
+                }
+            } else if (payloadLen > 0) {
+                memcpy(payload.data(), dataPtr, payloadLen);
             }
-            wsBuf_.erase(wsBuf_.begin(), wsBuf_.begin() + static_cast<std::ptrdiff_t>(total));
+            offset += total;
 
             if (opcode == 0x8) {
                 CloseWsClient();
@@ -11351,6 +11515,13 @@ class BridgeServer {
                 HandleBridgePayload(payload);
             }
         }
+        if (offset > 0) {
+            if (offset >= wsBuf_.size()) {
+                wsBuf_.clear();
+            } else {
+                wsBuf_.erase(wsBuf_.begin(), wsBuf_.begin() + static_cast<std::ptrdiff_t>(offset));
+            }
+        }
     }
 
     bool wsaStarted_ = false;
@@ -11358,6 +11529,7 @@ class BridgeServer {
     int port_ = 0;
     SOCKET listen_ = INVALID_SOCKET;
     SOCKET client_ = INVALID_SOCKET;
+    WSAEVENT netEvent_ = WSA_INVALID_EVENT;
     std::vector<uint8_t> wsBuf_;
 };
 
@@ -11372,6 +11544,10 @@ void UpdateDiscordNow() {
 
 DWORD WINAPI DiscordThreadProc(void*) {
     HRESULT hrCo = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    ComPtr<IMMDeviceEnumerator> cachedEnumerator;
+    CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                     IID_PPV_ARGS(&cachedEnumerator));
+    DiscordModule::CachedDiscordWindow winCache;
     DiscordModule::IpcPresenceClient ipcClient;
     DiscordModule::BridgeServer bridge;
     double nextTier1Poll = 0.0;
@@ -11383,6 +11559,7 @@ DWORD WINAPI DiscordThreadProc(void*) {
             if (!WaitWhileDeepSleeping()) {
                 break;
             }
+            winCache = {};
             nextTier1Poll = 0.0;
         }
 
@@ -11400,37 +11577,62 @@ DWORD WINAPI DiscordThreadProc(void*) {
         bridge.Configure(settings.discordTier3BridgeEnabled, settings.discordTier3BridgePort);
         bridge.PollAndFlush();
 
-        if (DiscordModule::g_forceRefresh.exchange(false, std::memory_order_acq_rel) ||
-            now >= nextTier1Poll) {
-            DiscordModule::PollTier1State(settings);
-            const bool discordTabOpen =
-                (NormalizedTabIndex(settings) == DiscordTabIndex(settings));
-            nextTier1Poll = now + (discordTabOpen ? 0.35 : 1.0);
-        }
-
-        {
-            SharedState snap;
-            {
-                std::lock_guard lock(g_stateMutex);
-                if (g_state.discord.incomingCall && now >= g_state.discord.callExpiresAt) {
-                    g_state.discord.incomingCall = false;
-                }
-                if (!g_state.discord.statusNotice.empty() &&
-                    now >= g_state.discord.statusNoticeExpiresAt) {
-                    g_state.discord.statusNotice.clear();
-                }
-                snap = g_state;
+        const bool discordTabOpen =
+            (NormalizedTabIndex(settings) == DiscordTabIndex(settings));
+        const bool forced = DiscordModule::g_forceRefresh.exchange(false, std::memory_order_acq_rel);
+        if (forced || now >= nextTier1Poll) {
+            if (!cachedEnumerator) {
+                CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                 IID_PPV_ARGS(&cachedEnumerator));
             }
-            ipcClient.Sync(settings, snap, now);
+            DiscordModule::PollTier1State(settings, cachedEnumerator.Get(), &winCache, forced);
+            nextTier1Poll = now + (discordTabOpen ? 0.35 : (winCache.hwnd ? 1.0 : 2.0));
         }
 
-        const DWORD waitMs = settings.discordTier3BridgeEnabled ? 50 : 250;
-        HANDLE waits[2] = {g_stopEvent, g_discordWakeEvent};
-        WaitForMultipleObjects(g_discordWakeEvent ? 2 : 1, waits, FALSE, waitMs);
+        const bool wantIpc = settings.discordRichPresenceEnabled &&
+                             !settings.discordRichPresenceClientId.empty();
+        DiscordModule::IpcStateView ipcView;
+        {
+            std::lock_guard lock(g_stateMutex);
+            if (g_state.discord.incomingCall && now >= g_state.discord.callExpiresAt) {
+                g_state.discord.incomingCall = false;
+                g_layoutDirty = true;
+            }
+            if (!g_state.discord.statusNotice.empty() &&
+                now >= g_state.discord.statusNoticeExpiresAt) {
+                g_state.discord.statusNotice.clear();
+                g_layoutDirty = true;
+            }
+            if (wantIpc) {
+                ipcView.timerActive = g_state.timer.active;
+                ipcView.timerRunning = g_state.timer.running;
+                ipcView.timerIsBreak = g_state.timer.isBreak;
+                ipcView.timerEndsAt = g_state.timer.endsAt;
+                ipcView.mediaAvailable = g_state.media.available;
+                ipcView.mediaPlaying = g_state.media.playing;
+                if (ipcView.mediaAvailable && ipcView.mediaPlaying) {
+                    ipcView.mediaTitle = g_state.media.title;
+                    ipcView.mediaArtist = g_state.media.artist;
+                    ipcView.mediaSourceName = g_state.media.sourceName;
+                }
+            }
+        }
+        ipcClient.Sync(settings, ipcView, now);
+
+        // Event-driven wait: wakes immediately on stop, manual refresh, or incoming
+        // socket traffic (WSAEventSelect), avoiding 20Hz busy polling while idle.
+        HANDLE waits[3];
+        DWORD waitCount = 0;
+        waits[waitCount++] = g_stopEvent;
+        if (g_discordWakeEvent) waits[waitCount++] = g_discordWakeEvent;
+        if (HANDLE netWait = bridge.WaitHandle()) waits[waitCount++] = netWait;
+        const DWORD waitMs = discordTabOpen ? 350 : (wantIpc ? 500 : 1000);
+        WaitForMultipleObjects(waitCount, waits, FALSE, waitMs);
     }
 
     bridge.Stop();
     ipcClient.Disconnect();
+    cachedEnumerator.Reset();
     if (SUCCEEDED(hrCo)) {
         CoUninitialize();
     }
@@ -14065,6 +14267,8 @@ class Renderer {
         pillArtOld_.Reset();
         pillArtLast_.Reset();
         immCache_.clear();
+        progressPts_.clear();
+        progressPts_.shrink_to_fit();
 
         if (oldBitmap_) {
             SelectObject(memDc_, oldBitmap_);
@@ -15747,8 +15951,7 @@ class Renderer {
             : material_.accent;
         accentColor.a = 0.95f * settingsOpacity_;
 
-        ComPtr<ID2D1SolidColorBrush> accent;
-        target_->CreateSolidColorBrush(accentColor, &accent);
+        ID2D1SolidColorBrush* accent = AcquireBrush(accentColor);
 
         if (calendarCachedDate_.wYear != local.wYear || calendarCachedDate_.wMonth != local.wMonth ||
             calendarCachedDate_.wDay != local.wDay ||
@@ -15797,13 +16000,13 @@ class Renderer {
         // 2026") needs about 95px at 12px bold and the hero column only offers
         // 85, so any long month name clipped -- and month names are exactly the
         // strings that get long once localized.
-        if (boldTextFormat_) {
+        if (boldTextFormat_ && accent) {
             target_->DrawTextW(calendarCachedMonthName_.c_str(),
                                static_cast<UINT32>(calendarCachedMonthName_.size()),
                                boldTextFormat_.Get(),
                                D2D1::RectF(hero.left + 3.0f * scale, hero.top + 6.0f * scale,
                                            hero.right - 3.0f * scale, hero.top + 22.0f * scale),
-                               accent.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                               accent, D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
 
         wchar_t yearStr[16] = {};
@@ -15874,12 +16077,11 @@ class Renderer {
 
         // Hairline under the weekday headers.
         const float hrY = gridTop + headerH + 3.0f * scale;
-        ComPtr<ID2D1SolidColorBrush> hrBrush;
-        if (SUCCEEDED(target_->CreateSolidColorBrush(
-                WithAlpha(material_.hairline, material_.hairline.a * settingsOpacity_), &hrBrush)) && hrBrush) {
+        if (ID2D1SolidColorBrush* hrBrush = AcquireBrush(
+                WithAlpha(material_.hairline, material_.hairline.a * settingsOpacity_))) {
             target_->DrawLine(D2D1::Point2F(gridStart + 2.0f * scale, hrY),
                               D2D1::Point2F(gridStart + 7.0f * colW - 2.0f * scale, hrY),
-                              hrBrush.Get(), 1.0f * scale);
+                              hrBrush, 1.0f * scale);
         }
 
         // Today's marker is sized from the cell it has to live in, so it stays a
@@ -15896,10 +16098,12 @@ class Renderer {
             const int weekday = (firstDay + col) % 7;
 
             if (d == local.wDay) {
-                target_->FillEllipse(
-                    D2D1::Ellipse(D2D1::Point2F(cell.left + colW * 0.5f, cell.top + rowH * 0.5f),
-                                  markerR, markerR),
-                    accent.Get());
+                if (accent) {
+                    target_->FillEllipse(
+                        D2D1::Ellipse(D2D1::Point2F(cell.left + colW * 0.5f, cell.top + rowH * 0.5f),
+                                      markerR, markerR),
+                        accent);
+                }
                 // Today's figure is drawn against the accent fill, so it needs the
                 // primary text colour at full strength rather than the 0.85 the
                 // other days use.
@@ -16241,10 +16445,8 @@ class Renderer {
 
         // Accent-tinted icon brushes: `strong` carries the shape, `soft` the
         // secondary detail (rain, rays, fog bands).
-        ComPtr<ID2D1SolidColorBrush> iconStrong;
-        ComPtr<ID2D1SolidColorBrush> iconSoft;
-        target_->CreateSolidColorBrush(WithAlpha(material_.accent, 0.95f * settingsOpacity_), &iconStrong);
-        target_->CreateSolidColorBrush(WithAlpha(material_.accent, 0.42f * settingsOpacity_), &iconSoft);
+        ID2D1SolidColorBrush* iconStrong = AcquireBrush(WithAlpha(material_.accent, 0.95f * settingsOpacity_));
+        ID2D1SolidColorBrush* iconSoft = AcquireBrush(WithAlpha(material_.accent, 0.42f * settingsOpacity_));
 
         // Place label.
         textBrush_->SetOpacity(0.55f);
@@ -16261,10 +16463,10 @@ class Renderer {
         if (hasWeather && iconStrong && iconSoft) {
             DrawWeatherIcon(D2D1::Point2F(heroLeft + 22.0f * scale, readingCenterY), 44.0f * scale,
                             WeatherVisualFromCode(state.weather.weatherCode),
-                            iconStrong.Get(), iconSoft.Get());
+                            iconStrong, iconSoft);
         } else if (iconStrong && iconSoft) {
             DrawWeatherIcon(D2D1::Point2F(heroLeft + 22.0f * scale, readingCenterY), 44.0f * scale,
-                            WeatherVisual::Unknown, iconStrong.Get(), iconSoft.Get());
+                            WeatherVisual::Unknown, iconStrong, iconSoft);
         }
 
         textBrush_->SetOpacity(0.98f);
@@ -16338,12 +16540,13 @@ class Renderer {
 
         // Hairline divider, inset from both ends so it reads as a separator
         // rather than a full-height rule.
-        ComPtr<ID2D1SolidColorBrush> divider;
-        target_->CreateSolidColorBrush(WithAlpha(material_.hairline, material_.hairline.a * settingsOpacity_), &divider);
-        target_->FillRoundedRectangle(
-            D2D1::RoundedRect(D2D1::RectF(dividerX, rect.top + 34.0f * scale,
-                                          dividerX + 1.0f * scale, rect.bottom - 34.0f * scale),
-                              0.5f * scale, 0.5f * scale), divider.Get());
+        if (ID2D1SolidColorBrush* divider = AcquireBrush(
+                WithAlpha(material_.hairline, material_.hairline.a * settingsOpacity_))) {
+            target_->FillRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(dividerX, rect.top + 34.0f * scale,
+                                              dividerX + 1.0f * scale, rect.bottom - 34.0f * scale),
+                                  0.5f * scale, 0.5f * scale), divider);
+        }
 
         // ── Metric cards ─────────────────────────────────────────────────────
         // Each card is icon + label on one line with the value beneath, which
@@ -16377,7 +16580,7 @@ class Renderer {
 
             if (iconSoft) {
                 DrawMetricGlyph(D2D1::Point2F(card.left + 17.0f * scale, card.top + 14.0f * scale),
-                                14.0f * scale, m.glyph, iconSoft.Get());
+                                14.0f * scale, m.glyph, iconSoft);
             }
 
             const float textLeft = card.left + 30.0f * scale;
@@ -16418,38 +16621,33 @@ class Renderer {
         const D2D1_COLOR_F danger = D2D1::ColorF(1.0f, 0.38f, 0.36f, 1.0f);
 
         if (enabled && hovered) {
-            ComPtr<ID2D1SolidColorBrush> bg;
-            if (SUCCEEDED(target_->CreateSolidColorBrush(
-                    WithAlpha(danger, 0.20f * settingsOpacity_), &bg)) && bg) {
-                target_->FillRoundedRectangle(D2D1::RoundedRect(box, s * 0.32f, s * 0.32f), bg.Get());
+            if (ID2D1SolidColorBrush* bg = AcquireBrush(WithAlpha(danger, 0.20f * settingsOpacity_))) {
+                target_->FillRoundedRectangle(D2D1::RoundedRect(box, s * 0.32f, s * 0.32f), bg);
             }
         }
 
         D2D1_COLOR_F ink = enabled ? (hovered ? danger : material_.textSecondary)
                                    : WithAlpha(material_.textSecondary, 0.35f);
         ink.a *= settingsOpacity_;
-        ComPtr<ID2D1SolidColorBrush> brush;
-        if (FAILED(target_->CreateSolidColorBrush(ink, &brush)) || !brush) {
+        ID2D1SolidColorBrush* brush = AcquireBrush(ink);
+        if (!brush) {
             return;
         }
 
-        ComPtr<ID2D1StrokeStyle> round;
-        d2dFactory_->CreateStrokeStyle(
-            D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
-                                        D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND),
-            nullptr, 0, &round);
+        EnsureRoundJoinStyle();
+        ID2D1StrokeStyle* round = roundJoinStyle_.Get();
 
         const float stroke = std::max(1.2f, 0.075f * s);
 
         // Lid and handle.
         target_->DrawLine(D2D1::Point2F(c.x - 0.31f * s, c.y - 0.17f * s),
                           D2D1::Point2F(c.x + 0.31f * s, c.y - 0.17f * s),
-                          brush.Get(), stroke, round.Get());
+                          brush, stroke, round);
         target_->DrawRoundedRectangle(
             D2D1::RoundedRect(D2D1::RectF(c.x - 0.11f * s, c.y - 0.30f * s,
                                           c.x + 0.11f * s, c.y - 0.17f * s),
                               0.04f * s, 0.04f * s),
-            brush.Get(), stroke, round.Get());
+            brush, stroke, round);
 
         // Tapered body.
         ComPtr<ID2D1PathGeometry> body;
@@ -16462,7 +16660,7 @@ class Renderer {
                 sink->AddLine(D2D1::Point2F(c.x + 0.23f * s, c.y - 0.07f * s));
                 sink->EndFigure(D2D1_FIGURE_END_OPEN);
                 sink->Close();
-                target_->DrawGeometry(body.Get(), brush.Get(), stroke, round.Get());
+                target_->DrawGeometry(body.Get(), brush, stroke, round);
             }
         }
 
@@ -16470,7 +16668,7 @@ class Renderer {
         for (int i = -1; i <= 1; i += 2) {
             const float x = c.x + static_cast<float>(i) * 0.08f * s;
             target_->DrawLine(D2D1::Point2F(x, c.y + 0.03f * s), D2D1::Point2F(x, c.y + 0.20f * s),
-                              brush.Get(), stroke * 0.85f, round.Get());
+                              brush, stroke * 0.85f, round);
         }
     }
 
@@ -16481,25 +16679,20 @@ class Renderer {
                                               (box.top + box.bottom) * 0.5f);
 
         if (hovered) {
-            ComPtr<ID2D1SolidColorBrush> bg;
-            if (SUCCEEDED(target_->CreateSolidColorBrush(
-                    WithAlpha(material_.accent, 0.20f * settingsOpacity_), &bg)) && bg) {
-                target_->FillRoundedRectangle(D2D1::RoundedRect(box, s * 0.32f, s * 0.32f), bg.Get());
+            if (ID2D1SolidColorBrush* bg = AcquireBrush(WithAlpha(material_.accent, 0.20f * settingsOpacity_))) {
+                target_->FillRoundedRectangle(D2D1::RoundedRect(box, s * 0.32f, s * 0.32f), bg);
             }
         }
 
         D2D1_COLOR_F ink = hovered ? material_.accent : material_.textSecondary;
         ink.a *= settingsOpacity_;
-        ComPtr<ID2D1SolidColorBrush> brush;
-        if (FAILED(target_->CreateSolidColorBrush(ink, &brush)) || !brush) {
+        ID2D1SolidColorBrush* brush = AcquireBrush(ink);
+        if (!brush) {
             return;
         }
 
-        ComPtr<ID2D1StrokeStyle> round;
-        d2dFactory_->CreateStrokeStyle(
-            D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
-                                        D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND),
-            nullptr, 0, &round);
+        EnsureRoundJoinStyle();
+        ID2D1StrokeStyle* round = roundJoinStyle_.Get();
 
         const float stroke = std::max(1.2f, 0.075f * s);
 
@@ -16508,22 +16701,22 @@ class Renderer {
             D2D1::RoundedRect(D2D1::RectF(c.x - 0.25f * s, c.y - 0.24f * s,
                                           c.x + 0.25f * s, c.y + 0.31f * s),
                               0.07f * s, 0.07f * s),
-            brush.Get(), stroke, round.Get());
+            brush, stroke, round);
 
         // Clip.
         target_->FillRoundedRectangle(
             D2D1::RoundedRect(D2D1::RectF(c.x - 0.11f * s, c.y - 0.32f * s,
                                           c.x + 0.11f * s, c.y - 0.15f * s),
                               0.05f * s, 0.05f * s),
-            brush.Get());
+            brush);
 
         // Text lines.
         target_->DrawLine(D2D1::Point2F(c.x - 0.12f * s, c.y + 0.00f * s),
                           D2D1::Point2F(c.x + 0.12f * s, c.y + 0.00f * s),
-                          brush.Get(), stroke * 0.85f, round.Get());
+                          brush, stroke * 0.85f, round);
         target_->DrawLine(D2D1::Point2F(c.x - 0.12f * s, c.y + 0.14f * s),
                           D2D1::Point2F(c.x + 0.05f * s, c.y + 0.14f * s),
-                          brush.Get(), stroke * 0.85f, round.Get());
+                          brush, stroke * 0.85f, round);
     }
 
     // Small round "x" at the right end of a File Tray row.
@@ -16531,33 +16724,28 @@ class Renderer {
         const D2D1_COLOR_F danger = D2D1::ColorF(1.0f, 0.38f, 0.36f, 1.0f);
 
         if (hovered) {
-            ComPtr<ID2D1SolidColorBrush> bg;
-            if (SUCCEEDED(target_->CreateSolidColorBrush(
-                    WithAlpha(danger, 0.22f * settingsOpacity_), &bg)) && bg) {
-                target_->FillEllipse(D2D1::Ellipse(c, size * 0.5f, size * 0.5f), bg.Get());
+            if (ID2D1SolidColorBrush* bg = AcquireBrush(WithAlpha(danger, 0.22f * settingsOpacity_))) {
+                target_->FillEllipse(D2D1::Ellipse(c, size * 0.5f, size * 0.5f), bg);
             }
         }
 
         D2D1_COLOR_F ink = hovered ? danger
                                    : WithAlpha(material_.textSecondary, rowHovered ? 0.85f : 0.55f);
         ink.a *= settingsOpacity_;
-        ComPtr<ID2D1SolidColorBrush> brush;
-        if (FAILED(target_->CreateSolidColorBrush(ink, &brush)) || !brush) {
+        ID2D1SolidColorBrush* brush = AcquireBrush(ink);
+        if (!brush) {
             return;
         }
 
-        ComPtr<ID2D1StrokeStyle> round;
-        d2dFactory_->CreateStrokeStyle(
-            D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
-                                        D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND),
-            nullptr, 0, &round);
+        EnsureRoundJoinStyle();
+        ID2D1StrokeStyle* round = roundJoinStyle_.Get();
 
         const float r = size * 0.22f;
         const float stroke = std::max(1.2f, size * 0.085f);
         target_->DrawLine(D2D1::Point2F(c.x - r, c.y - r), D2D1::Point2F(c.x + r, c.y + r),
-                          brush.Get(), stroke, round.Get());
+                          brush, stroke, round);
         target_->DrawLine(D2D1::Point2F(c.x - r, c.y + r), D2D1::Point2F(c.x + r, c.y - r),
-                          brush.Get(), stroke, round.Get());
+                          brush, stroke, round);
     }
 
     // File Tray (#33): a shelf for files dragged onto the island. Rows are built
@@ -16628,16 +16816,15 @@ class Renderer {
             // reads as an invitation.
             const D2D1_RECT_F dropRect = D2D1::RectF(rect.left + padX, listTop,
                                                       rect.right - padX, listBottom);
-            ComPtr<ID2D1SolidColorBrush> dash;
-            if (SUCCEEDED(target_->CreateSolidColorBrush(
-                    WithAlpha(material_.hairline, material_.hairline.a * 1.6f), &dash)) && dash) {
+            if (ID2D1SolidColorBrush* dash = AcquireBrush(
+                    WithAlpha(material_.hairline, material_.hairline.a * 1.6f))) {
                 ComPtr<ID2D1StrokeStyle> dashStyle;
                 D2D1_STROKE_STYLE_PROPERTIES props = D2D1::StrokeStyleProperties();
                 props.dashStyle = D2D1_DASH_STYLE_DASH;
                 props.dashCap = D2D1_CAP_STYLE_ROUND;
                 d2dFactory_->CreateStrokeStyle(props, nullptr, 0, &dashStyle);
                 target_->DrawRoundedRectangle(D2D1::RoundedRect(dropRect, 12.0f * scale, 12.0f * scale),
-                                              dash.Get(), 1.4f, dashStyle.Get());
+                                              dash, 1.4f, dashStyle.Get());
             }
 
             if (textFormat_) {
@@ -16896,9 +17083,8 @@ class Renderer {
             if (hasBar) {
                 const D2D1_RECT_F track = D2D1::RectF(textLeft, card.bottom - 6.0f * scale,
                                                       textRight, card.bottom - 3.5f * scale);
-                ComPtr<ID2D1SolidColorBrush> trackBrush;
-                if (SUCCEEDED(target_->CreateSolidColorBrush(material_.raisedStrong, &trackBrush)) && trackBrush) {
-                    target_->FillRoundedRectangle(D2D1::RoundedRect(track, 1.25f * scale, 1.25f * scale), trackBrush.Get());
+                if (ID2D1SolidColorBrush* trackBrush = AcquireBrush(material_.raisedStrong)) {
+                    target_->FillRoundedRectangle(D2D1::RoundedRect(track, 1.25f * scale, 1.25f * scale), trackBrush);
                 }
 
                 const float span = (track.right - track.left) * m.fraction;
@@ -17623,22 +17809,19 @@ class Renderer {
                     const float pillX = cx - pillW * 0.5f;
                     const float pillY = rect.bottom - 18.0f * scale - pillH;
 
-                    ComPtr<ID2D1SolidColorBrush> badgeBg;
-                    target_->CreateSolidColorBrush(WithAlpha(material_.raised, material_.raised.a * settingsOpacity_), &badgeBg);
-                    if (badgeBg) {
+                    if (ID2D1SolidColorBrush* badgeBg = AcquireBrush(
+                            WithAlpha(material_.raised, material_.raised.a * settingsOpacity_))) {
                         target_->FillRoundedRectangle(
                             D2D1::RoundedRect(D2D1::RectF(pillX, pillY, pillX + pillW, pillY + pillH), pillH * 0.5f, pillH * 0.5f),
-                            badgeBg.Get());
+                            badgeBg);
                     }
 
-                    ComPtr<ID2D1SolidColorBrush> dotBrush;
                     dotColor.a = settingsOpacity_;
-                    target_->CreateSolidColorBrush(dotColor, &dotBrush);
-                    if (dotBrush) {
+                    if (ID2D1SolidColorBrush* dotBrush = AcquireBrush(dotColor)) {
                         const float badgeDotR = 3.5f * scale;
                         target_->FillEllipse(
                             D2D1::Ellipse(D2D1::Point2F(pillX + 10.0f * scale, pillY + pillH * 0.5f), badgeDotR, badgeDotR),
-                            dotBrush.Get());
+                            dotBrush);
                     }
 
                     mutedBrush_->SetOpacity(0.90f);
@@ -17772,17 +17955,14 @@ class Renderer {
             if (idleMetrics.hasWeather) {
                 slotX += IdleStripLayout::kSlotGap * scale;
 
-                ComPtr<ID2D1SolidColorBrush> divider;
-                target_->CreateSolidColorBrush(
-                    WithAlpha(material_.hairline, material_.hairline.a * settingsOpacity_),
-                    &divider);
-                if (divider) {
+                if (ID2D1SolidColorBrush* divider = AcquireBrush(
+                        WithAlpha(material_.hairline, material_.hairline.a * settingsOpacity_))) {
                     const float divW = IdleStripLayout::kDividerWidth * scale;
                     const float divTop = rect.top + IdleStripLayout::kDividerInsetY * scale;
                     const float divBottom = rect.bottom - IdleStripLayout::kDividerInsetY * scale;
                     target_->FillRoundedRectangle(
                         D2D1::RoundedRect(D2D1::RectF(slotX, divTop, slotX + divW, divBottom),
-                                          divW * 0.5f, divW * 0.5f), divider.Get());
+                                          divW * 0.5f, divW * 0.5f), divider);
                 }
                 slotX += (IdleStripLayout::kDividerWidth + IdleStripLayout::kSlotGap) * scale;
 
@@ -17874,11 +18054,10 @@ class Renderer {
             const D2D1_RECT_F fpsCard = D2D1::RectF(cursorX, cardTop, cursorX + m.fpsW, cardBottom);
             DrawCard(fpsCard, m.radius);
 
-            ComPtr<ID2D1SolidColorBrush> fpsIcon;
-            if (SUCCEEDED(target_->CreateSolidColorBrush(
-                    WithAlpha(material_.accent, 0.90f * settingsOpacity_), &fpsIcon)) && fpsIcon) {
+            if (ID2D1SolidColorBrush* fpsIcon = AcquireBrush(
+                    WithAlpha(material_.accent, 0.90f * settingsOpacity_))) {
                 DrawMetricGlyph(D2D1::Point2F(fpsCard.left + 15.0f * scale, fpsCard.top + 15.0f * scale),
-                                15.0f * scale, 9, fpsIcon.Get());
+                                15.0f * scale, 9, fpsIcon);
             }
 
             const float textLeft = fpsCard.left + 28.0f * scale;
@@ -17976,11 +18155,10 @@ class Renderer {
         // four cards across, which is the edge lighting this design drops.
         DrawCard(rect, radius);
 
-        ComPtr<ID2D1SolidColorBrush> glyphBrush;
-        if (SUCCEEDED(target_->CreateSolidColorBrush(
-                WithAlpha(tint, 0.85f * settingsOpacity_), &glyphBrush)) && glyphBrush) {
+        if (ID2D1SolidColorBrush* glyphBrush = AcquireBrush(
+                WithAlpha(tint, 0.85f * settingsOpacity_))) {
             DrawMetricGlyph(D2D1::Point2F(rect.left + 15.0f * scale, rect.top + 15.0f * scale),
-                            14.0f * scale, glyph, glyphBrush.Get());
+                            14.0f * scale, glyph, glyphBrush);
         }
 
         const float textLeft = rect.left + 28.0f * scale;
@@ -18024,18 +18202,16 @@ class Renderer {
         // reads as the card's own meter, and a 38px stub under the value did not.
         const D2D1_RECT_F track = D2D1::RectF(rect.left + 13.0f * scale, rect.bottom - 7.0f * scale,
                                               rect.right - 13.0f * scale, rect.bottom - 4.5f * scale);
-        ComPtr<ID2D1SolidColorBrush> trackBrush;
-        if (SUCCEEDED(target_->CreateSolidColorBrush(material_.raisedStrong, &trackBrush)) && trackBrush) {
-            target_->FillRoundedRectangle(D2D1::RoundedRect(track, 1.25f * scale, 1.25f * scale), trackBrush.Get());
+        if (ID2D1SolidColorBrush* trackBrush = AcquireBrush(material_.raisedStrong)) {
+            target_->FillRoundedRectangle(D2D1::RoundedRect(track, 1.25f * scale, 1.25f * scale), trackBrush);
         }
         const float span = (track.right - track.left) * pct;
         if (span > 0.5f) {
-            ComPtr<ID2D1SolidColorBrush> fillBrush;
-            if (SUCCEEDED(target_->CreateSolidColorBrush(WithAlpha(tint, 0.95f), &fillBrush)) && fillBrush) {
+            if (ID2D1SolidColorBrush* fillBrush = AcquireBrush(WithAlpha(tint, 0.95f))) {
                 target_->FillRoundedRectangle(
                     D2D1::RoundedRect(D2D1::RectF(track.left, track.top, track.left + span, track.bottom),
                                       1.25f * scale, 1.25f * scale),
-                    fillBrush.Get());
+                    fillBrush);
             }
         }
 
@@ -18588,28 +18764,22 @@ class Renderer {
 
                 // Halo first so the thumb sits on top of it.
                 if (isDraggingThisBar) {
-                    ComPtr<ID2D1SolidColorBrush> thumbHalo;
-                    if (SUCCEEDED(target_->CreateSolidColorBrush(WithAlpha(scrubColor, 0.22f), &thumbHalo)) &&
-                        thumbHalo) {
+                    if (ID2D1SolidColorBrush* thumbHalo = AcquireBrush(WithAlpha(scrubColor, 0.22f))) {
                         target_->FillEllipse(
                             D2D1::Ellipse(D2D1::Point2F(thumbX, scrubberY), thumbR * 2.2f, thumbR * 2.2f),
-                            thumbHalo.Get());
+                            thumbHalo);
                     }
                 }
 
                 // A white thumb with an accent ring reads more precisely against
                 // album art than a solid accent dot.
-                ComPtr<ID2D1SolidColorBrush> thumbFill;
-                if (SUCCEEDED(target_->CreateSolidColorBrush(
-                        D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.98f), &thumbFill)) && thumbFill) {
+                if (ID2D1SolidColorBrush* thumbFill = AcquireBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.98f))) {
                     target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(thumbX, scrubberY), thumbR, thumbR),
-                                         thumbFill.Get());
+                                         thumbFill);
                 }
-                ComPtr<ID2D1SolidColorBrush> thumbRing;
-                if (SUCCEEDED(target_->CreateSolidColorBrush(WithAlpha(scrubColor, 0.85f), &thumbRing)) &&
-                    thumbRing) {
+                if (ID2D1SolidColorBrush* thumbRing = AcquireBrush(WithAlpha(scrubColor, 0.85f))) {
                     target_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(thumbX, scrubberY), thumbR, thumbR),
-                                         thumbRing.Get(), 1.6f);
+                                         thumbRing, 1.6f);
                 }
                 }  // end Slim style
 
@@ -18745,17 +18915,15 @@ class Renderer {
                                    textBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE);
                 textBrush_->SetOpacity(1.0f);
 
-                ComPtr<ID2D1SolidColorBrush> divider;
-                target_->CreateSolidColorBrush(
-                    WithAlpha(material_.hairline, material_.hairline.a * settingsOpacity_), &divider);
-                if (divider) {
+                if (ID2D1SolidColorBrush* divider = AcquireBrush(
+                        WithAlpha(material_.hairline, material_.hairline.a * settingsOpacity_))) {
                     const float divX = clockLeft + pillMetrics.clockWidth + MediaPillLayout::kSlotGap;
                     const float divW = MediaPillLayout::kDividerWidth;
                     target_->FillRoundedRectangle(
                         D2D1::RoundedRect(D2D1::RectF(divX, rect.top + MediaPillLayout::kDividerInsetY,
                                                       divX + divW, rect.bottom - MediaPillLayout::kDividerInsetY),
                                           divW * 0.5f, divW * 0.5f),
-                        divider.Get());
+                        divider);
                 }
             }
 
@@ -19854,9 +20022,8 @@ class Renderer {
         const float indCx = rect.left + MediaLayout::DockSlotLeft(0) + dockIndPos_ * stride +
                             MediaLayout::kDockSlot * 0.5f;
         const float indR = MediaLayout::kDockSlot * 0.5f;
-        ComPtr<ID2D1SolidColorBrush> indFill;
-        if (SUCCEEDED(target_->CreateSolidColorBrush(material_.raisedStrong, &indFill)) && indFill) {
-            target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(indCx, cy), indR, indR), indFill.Get());
+        if (ID2D1SolidColorBrush* indFill = AcquireBrush(material_.raisedStrong)) {
+            target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(indCx, cy), indR, indR), indFill);
         }
         accentBrush_->SetOpacity(1.0f);
         target_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(indCx, cy), indR - 0.75f, indR - 0.75f),
@@ -19900,12 +20067,11 @@ class Renderer {
 
                 if (src.playing) {  // 7px green dot, bottom-right, 1.5px ring in the pill colour
                     const D2D1_POINT_2F d = D2D1::Point2F(c.x + 9.5f, c.y + 9.5f);
-                    ComPtr<ID2D1SolidColorBrush> ring, dot;
-                    if (SUCCEEDED(target_->CreateSolidColorBrush(pillBg, &ring)) && ring) {
-                        target_->FillEllipse(D2D1::Ellipse(d, 5.0f, 5.0f), ring.Get());
+                    if (ID2D1SolidColorBrush* ring = AcquireBrush(pillBg)) {
+                        target_->FillEllipse(D2D1::Ellipse(d, 5.0f, 5.0f), ring);
                     }
-                    if (SUCCEEDED(target_->CreateSolidColorBrush(D2D1::ColorF(0.19f, 0.83f, 0.38f, 1.0f), &dot)) && dot) {
-                        target_->FillEllipse(D2D1::Ellipse(d, 3.5f, 3.5f), dot.Get());
+                    if (ID2D1SolidColorBrush* dot = AcquireBrush(D2D1::ColorF(0.19f, 0.83f, 0.38f, 1.0f))) {
+                        target_->FillEllipse(D2D1::Ellipse(d, 3.5f, 3.5f), dot);
                     }
                 }
             }
@@ -20322,15 +20488,15 @@ class Renderer {
 
         // Everything is drawn opaque inside a layer that carries the icon opacity,
         // so the overlap between fill, stroke and the two halves never double-blends.
-        ComPtr<ID2D1Layer> layer;
-        const bool layered = SUCCEEDED(target_->CreateLayer(nullptr, &layer)) && layer;
+        ID2D1Layer* layer = AcquireLayer();
+        const bool layered = (layer != nullptr);
         if (layered) {
             target_->PushLayer(
                 D2D1::LayerParameters(D2D1::RectF(center.x - 18.0f, center.y - 18.0f,
                                                   center.x + 18.0f, center.y + 18.0f),
                                       nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
                                       D2D1::IdentityMatrix(), opacity, nullptr, D2D1_LAYER_OPTIONS_NONE),
-                layer.Get());
+                layer);
         }
         accentBrush_->SetOpacity(layered ? 1.0f : opacity);
 
@@ -20607,9 +20773,9 @@ class Renderer {
         progress = Clamp(progress, 0.0f, 1.0f);
         const float thumbX = barLeft + width * progress;
 
-        ComPtr<ID2D1SolidColorBrush> accent, track;
-        if (FAILED(target_->CreateSolidColorBrush(WithAlpha(material_.accent, 1.0f), &accent)) || !accent) return;
-        if (FAILED(target_->CreateSolidColorBrush(material_.raisedStrong, &track)) || !track) return;
+        ID2D1SolidColorBrush* accent = AcquireBrush(WithAlpha(material_.accent, 1.0f));
+        ID2D1SolidColorBrush* track = AcquireBrush(material_.raisedStrong);
+        if (!accent || !track) return;
         EnsureRoundJoinStyle();
 
         // Wave strength eases toward 0 when paused and back to 1 when playing.
@@ -20632,9 +20798,8 @@ class Renderer {
         const float amp = progressAmp_;
 
         auto drawEndDot = [&](float x) {
-            ComPtr<ID2D1SolidColorBrush> dot;
-            if (SUCCEEDED(target_->CreateSolidColorBrush(WithAlpha(material_.accent, 0.9f), &dot)) && dot) {
-                target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x, cy), 1.7f, 1.7f), dot.Get());
+            if (ID2D1SolidColorBrush* dot = AcquireBrush(WithAlpha(material_.accent, 0.9f))) {
+                target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x, cy), 1.7f, 1.7f), dot);
             }
         };
 
@@ -20647,12 +20812,12 @@ class Renderer {
             if (fillRight - barLeft > 1.0f) {
                 target_->FillRoundedRectangle(
                     D2D1::RoundedRect(D2D1::RectF(barLeft, cy - half, fillRight, cy + half), half, half),
-                    accent.Get());
+                    accent);
             }
             if (barRight - trackLeft > 1.0f) {
                 target_->FillRoundedRectangle(
                     D2D1::RoundedRect(D2D1::RectF(trackLeft, cy - half, barRight, cy + half), half, half),
-                    track.Get());
+                    track);
                 drawEndDot(barRight - half);
             }
             const float tw = dragging ? 4.0f : 3.0f;
@@ -20660,7 +20825,7 @@ class Renderer {
             target_->FillRoundedRectangle(
                 D2D1::RoundedRect(D2D1::RectF(thumbX - tw * 0.5f, cy - th * 0.5f, thumbX + tw * 0.5f, cy + th * 0.5f),
                                   tw * 0.5f, tw * 0.5f),
-                accent.Get());
+                accent);
             return;
         }
 
@@ -20676,24 +20841,27 @@ class Renderer {
         const float endTaper = wavy ? 16.0f : 10.0f;  // flattens into the thumb
 
         if (thumbX - barLeft > 1.5f) {
-            std::vector<D2D1_POINT_2F> pts;
-            pts.reserve(static_cast<size_t>((thumbX - barLeft) / 1.25f) + 3);
+            progressPts_.clear();
+            const size_t est = static_cast<size_t>((thumbX - barLeft) / 1.25f) + 3;
+            if (progressPts_.capacity() < est) progressPts_.reserve(est);
             for (float x = barLeft;; x += 1.25f) {
                 const float xx = std::min(x, thumbX);
                 const float taper = std::min(SkipSmooth((xx - barLeft) / 10.0f),
                                              SkipSmooth((thumbX - xx) / endTaper));
-                pts.push_back(D2D1::Point2F(xx, cy + A * taper * std::sin(k * (xx - barLeft) - phase)));
+                progressPts_.push_back(D2D1::Point2F(xx, cy + A * taper * std::sin(k * (xx - barLeft) - phase)));
                 if (x >= thumbX) break;
             }
             ComPtr<ID2D1PathGeometry> path;
             if (SUCCEEDED(d2dFactory_->CreatePathGeometry(&path)) && path) {
                 ComPtr<ID2D1GeometrySink> sink;
                 if (SUCCEEDED(path->Open(&sink)) && sink) {
-                    sink->BeginFigure(pts[0], D2D1_FIGURE_BEGIN_HOLLOW);
-                    if (pts.size() > 1) sink->AddLines(pts.data() + 1, static_cast<UINT32>(pts.size() - 1));
+                    sink->BeginFigure(progressPts_[0], D2D1_FIGURE_BEGIN_HOLLOW);
+                    if (progressPts_.size() > 1) {
+                        sink->AddLines(progressPts_.data() + 1, static_cast<UINT32>(progressPts_.size() - 1));
+                    }
                     sink->EndFigure(D2D1_FIGURE_END_OPEN);
                     if (SUCCEEDED(sink->Close())) {
-                        target_->DrawGeometry(path.Get(), accent.Get(), strokeW, roundJoinStyle_.Get());
+                        target_->DrawGeometry(path.Get(), accent, strokeW, roundJoinStyle_.Get());
                     }
                 }
             }
@@ -20704,26 +20872,25 @@ class Renderer {
         if (barRight - trackStart > 2.0f) {
             const float tw = wavy ? 2.2f : 2.8f;
             target_->DrawLine(D2D1::Point2F(trackStart, cy), D2D1::Point2F(barRight - 2.0f, cy),
-                              track.Get(), tw, roundJoinStyle_.Get());
+                              track, tw, roundJoinStyle_.Get());
             if (wavy) drawEndDot(barRight - 1.7f);
         }
 
         if (wavy) {
             if (dragging) {
-                ComPtr<ID2D1SolidColorBrush> halo;
-                if (SUCCEEDED(target_->CreateSolidColorBrush(WithAlpha(material_.accent, 0.22f), &halo)) && halo) {
+                if (ID2D1SolidColorBrush* halo = AcquireBrush(WithAlpha(material_.accent, 0.22f))) {
                     target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(thumbX, cy), thumbR * 2.0f, thumbR * 2.0f),
-                                         halo.Get());
+                                         halo);
                 }
             }
-            target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(thumbX, cy), thumbR, thumbR), accent.Get());
+            target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(thumbX, cy), thumbR, thumbR), accent);
         } else {
             const float tw = dragging ? 4.0f : 3.0f;
             const float th = dragging ? 22.0f : 18.0f;
             target_->FillRoundedRectangle(
                 D2D1::RoundedRect(D2D1::RectF(thumbX - tw * 0.5f, cy - th * 0.5f, thumbX + tw * 0.5f, cy + th * 0.5f),
                                   tw * 0.5f, tw * 0.5f),
-                accent.Get());
+                accent);
         }
     }
 
@@ -20797,13 +20964,11 @@ class Renderer {
     }
 
     void DrawArtFace(ID2D1Bitmap* bitmap, D2D1_RECT_F rect, float radius) {
-        ComPtr<ID2D1RoundedRectangleGeometry> mask;
-        HRESULT hrMask = d2dFactory_->CreateRoundedRectangleGeometry(D2D1::RoundedRect(rect, radius, radius), &mask);
-        ComPtr<ID2D1Layer> layer;
-        HRESULT hrLayer = target_->CreateLayer(nullptr, &layer);
-        const bool roundedClip = SUCCEEDED(hrMask) && SUCCEEDED(hrLayer) && mask && layer;
+        ComPtr<ID2D1Geometry> mask = GetShapeGeometry(rect, radius, false);
+        ID2D1Layer* layer = AcquireLayer();
+        const bool roundedClip = mask && layer;
         if (roundedClip) {
-            target_->PushLayer(D2D1::LayerParameters(rect, mask.Get()), layer.Get());
+            target_->PushLayer(D2D1::LayerParameters(rect, mask.Get()), layer);
         } else {
             target_->PushAxisAlignedClip(rect, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         }
@@ -20874,9 +21039,8 @@ class Renderer {
         }
 
         // Darken the face as it turns away, for a sense of depth.
-        ComPtr<ID2D1SolidColorBrush> shade;
-        if (SUCCEEDED(target_->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.35f * (1.0f - c)), &shade)) && shade) {
-            target_->FillRoundedRectangle(D2D1::RoundedRect(rect, radius, radius), shade.Get());
+        if (ID2D1SolidColorBrush* shade = AcquireBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.35f * (1.0f - c)))) {
+            target_->FillRoundedRectangle(D2D1::RoundedRect(rect, radius, radius), shade);
         }
         target_->SetTransform(oldTransform);
     }
@@ -20912,16 +21076,13 @@ class Renderer {
         const D2D1_MATRIX_3X2_F scaled = D2D1::Matrix3x2F::Scale(scale, scale, c) * base;
         target_->SetTransform(scaled);
 
-        ComPtr<ID2D1RoundedRectangleGeometry> mask;
-        ComPtr<ID2D1Layer> layer;
-        const bool clipped =
-            SUCCEEDED(d2dFactory_->CreateRoundedRectangleGeometry(
-                D2D1::RoundedRect(rect, radius, radius), &mask)) &&
-            SUCCEEDED(target_->CreateLayer(nullptr, &layer)) && mask && layer;
+        ComPtr<ID2D1Geometry> mask = GetShapeGeometry(rect, radius, false);
+        ID2D1Layer* layer = AcquireLayer();
+        const bool clipped = mask && layer;
         if (clipped) {
             target_->PushLayer(D2D1::LayerParameters(rect, mask.Get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
                                                      D2D1::IdentityMatrix(), Clamp(alpha, 0.0f, 1.0f)),
-                               layer.Get());
+                               layer);
         } else {
             target_->PushAxisAlignedClip(rect, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         }
@@ -21262,10 +21423,9 @@ class Renderer {
         accentBrush_->SetOpacity(0.95f);
         const float coreR = std::max(0.8f, baseR * 0.58f * coreScale * (1.0f + bassPulse));
         target_->FillEllipse(D2D1::Ellipse(c, coreR, coreR), accentBrush_.Get());
-        ComPtr<ID2D1SolidColorBrush> hot;
-        if (SUCCEEDED(target_->CreateSolidColorBrush(MixColor(material_.accent, D2D1::ColorF(1, 1, 1, 1), 0.65f), &hot)) && hot) {
+        if (ID2D1SolidColorBrush* hot = AcquireBrush(MixColor(material_.accent, D2D1::ColorF(1, 1, 1, 1), 0.65f))) {
             hot->SetOpacity(0.55f + 0.35f * specKick_);
-            target_->FillEllipse(D2D1::Ellipse(c, coreR * 0.45f, coreR * 0.45f), hot.Get());
+            target_->FillEllipse(D2D1::Ellipse(c, coreR * 0.45f, coreR * 0.45f), hot);
         }
 
         if (burstAlpha > 0.01f) {
@@ -21285,8 +21445,18 @@ class Renderer {
         const float dir = specDir_;
 
         EnsureRoundJoinStyle();
-        ComPtr<ID2D1SolidColorBrush> hot;
-        target_->CreateSolidColorBrush(MixColor(material_.accent, D2D1::ColorF(1, 1, 1, 1), 0.6f), &hot);
+        ID2D1SolidColorBrush* hot = AcquireBrush(MixColor(material_.accent, D2D1::ColorF(1, 1, 1, 1), 0.6f));
+
+        // Precompute pinned-end envelope once instead of 68 sin+pow calls per frame.
+        static const std::array<float, kPts> kEnv = []() {
+            std::array<float, kPts> e{};
+            for (int i = 0; i < kPts; ++i) {
+                const float xn = static_cast<float>(i) / (kPts - 1);
+                // max(): sin(pi) is slightly negative in float and pow(neg, 0.7) is NaN.
+                e[i] = std::pow(std::max(0.0f, std::sin(3.14159265f * xn)), 0.7f);
+            }
+            return e;
+        }();
 
         // Front position (normalised, already mirrored for "previous").
         const float front = t < 0.15f ? -0.4f : -0.4f + 1.9f * SkipEaseInOut((t - 0.15f) / 0.78f);
@@ -21296,8 +21466,7 @@ class Renderer {
             for (int i = 0; i < kPts; ++i) {
                 const float xn = static_cast<float>(i) / (kPts - 1);
                 const float xd = dir >= 0.0f ? xn : 1.0f - xn;  // distance along the sweep
-                // max(): sin(pi) is slightly negative in float and pow(neg, 0.7) is NaN.
-                float env = std::pow(std::max(0.0f, std::sin(3.14159265f * xn)), 0.7f);  // pinned at both ends
+                const float env = kEnv[i];  // pinned at both ends
                 float band = SpecBandRange(state, xn * (kSpectrumBands - 1), xn * (kSpectrumBands - 1) + 1.5f);
                 band = Clamp(0.10f + 0.95f * band + 0.25f * specKick_, 0.0f, 1.25f);
 
@@ -21333,7 +21502,7 @@ class Renderer {
             target_->DrawGeometry(path.Get(), accentBrush_.Get(), strand ? 1.1f : 1.6f, roundJoinStyle_.Get());
             if (hot && !strand) {
                 hot->SetOpacity(0.35f + 0.4f * specKick_);
-                target_->DrawGeometry(path.Get(), hot.Get(), 0.6f, roundJoinStyle_.Get());
+                target_->DrawGeometry(path.Get(), hot, 0.6f, roundJoinStyle_.Get());
             }
         }
 
@@ -21344,7 +21513,7 @@ class Renderer {
             const float a = 1.0f - Clamp((t - 0.80f) / 0.2f, 0.0f, 1.0f);
             if (front > -0.1f && front < 1.15f) {
                 hot->SetOpacity(0.85f * a);
-                target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(rect.left + xn * w, cy), 2.2f, 2.2f), hot.Get());
+                target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(rect.left + xn * w, cy), 2.2f, 2.2f), hot);
                 accentBrush_->SetOpacity(0.28f * a);
                 target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(rect.left + xn * w, cy), 5.5f, 5.5f), accentBrush_.Get());
             }
@@ -21365,8 +21534,7 @@ class Renderer {
         const float t = specT_;
         const float dir = specDir_;
 
-        ComPtr<ID2D1SolidColorBrush> hot;
-        target_->CreateSolidColorBrush(MixColor(material_.accent, D2D1::ColorF(1, 1, 1, 1), 0.7f), &hot);
+        ID2D1SolidColorBrush* hot = AcquireBrush(MixColor(material_.accent, D2D1::ColorF(1, 1, 1, 1), 0.7f));
 
         // Scan position in column units, mirrored for "previous".
         const float travel = static_cast<float>(cols) + 4.0f;
@@ -21409,7 +21577,7 @@ class Renderer {
                 const float topness = rows > 1 ? static_cast<float>(r) / (rows - 1) : 0.0f;
                 if (flash > 0.0f) {
                     // Whole column ignites, fading from the bottom up as the tail dies.
-                    ID2D1SolidColorBrush* b = (hot && flash > 0.7f && r >= rows / 2) ? hot.Get() : accentBrush_.Get();
+                    ID2D1SolidColorBrush* b = (hot && flash > 0.7f && r >= rows / 2) ? hot : accentBrush_.Get();
                     b->SetOpacity(Clamp(0.25f + 0.75f * flash, 0.0f, 1.0f) * (0.6f + 0.4f * (1.0f - topness)));
                     target_->FillRoundedRectangle(D2D1::RoundedRect(cell, rr, rr), b);
                 } else if (r < lit) {
@@ -21417,7 +21585,7 @@ class Renderer {
                     target_->FillRoundedRectangle(D2D1::RoundedRect(cell, rr, rr), accentBrush_.Get());
                 } else if (r == cap && cap >= lit && pk > 0.05f && hot) {
                     hot->SetOpacity(0.9f * colAlpha);
-                    target_->FillRoundedRectangle(D2D1::RoundedRect(cell, rr, rr), hot.Get());
+                    target_->FillRoundedRectangle(D2D1::RoundedRect(cell, rr, rr), hot);
                 } else {
                     accentBrush_->SetOpacity(0.09f * colAlpha);
                     target_->FillRoundedRectangle(D2D1::RoundedRect(cell, rr, rr), accentBrush_.Get());
@@ -21466,17 +21634,14 @@ class Renderer {
 
         D2D1_RECT_F track = D2D1::RectF(tx, cy + 7.0f, rect.right - 14, cy + 12.0f);
         if (drained) {
-            ComPtr<ID2D1SolidColorBrush> trackBrush;
-            if (SUCCEEDED(target_->CreateSolidColorBrush(material_.raisedStrong, &trackBrush)) && trackBrush) {
-                target_->FillRoundedRectangle(D2D1::RoundedRect(track, 2.5f, 2.5f), trackBrush.Get());
+            if (ID2D1SolidColorBrush* trackBrush = AcquireBrush(material_.raisedStrong)) {
+                target_->FillRoundedRectangle(D2D1::RoundedRect(track, 2.5f, 2.5f), trackBrush);
             }
             D2D1_RECT_F fill = D2D1::RectF(track.left, track.top,
                                            track.left + (track.right - track.left) * pct,
                                            track.bottom);
-            ComPtr<ID2D1SolidColorBrush> dim;
-            if (SUCCEEDED(target_->CreateSolidColorBrush(
-                    WithAlpha(material_.textSecondary, 0.35f), &dim)) && dim) {
-                target_->FillRoundedRectangle(D2D1::RoundedRect(fill, 2.5f, 2.5f), dim.Get());
+            if (ID2D1SolidColorBrush* dim = AcquireBrush(WithAlpha(material_.textSecondary, 0.35f))) {
+                target_->FillRoundedRectangle(D2D1::RoundedRect(fill, 2.5f, 2.5f), dim);
             }
         } else {
             DrawAccentTrack(track, pct, 2.5f);
@@ -21575,16 +21740,13 @@ class Renderer {
                                            badge.right - pad, badge.bottom - pad);
         const float innerR = std::max(0.0f, cornerRadius - pad);
 
-        ComPtr<ID2D1RoundedRectangleGeometry> mask;
-        d2dFactory_->CreateRoundedRectangleGeometry(
-            D2D1::RoundedRect(iconRect, innerR, innerR), &mask);
-        ComPtr<ID2D1Layer> layer;
-        target_->CreateLayer(nullptr, &layer);
+        ComPtr<ID2D1Geometry> mask = GetShapeGeometry(iconRect, innerR, false);
+        ID2D1Layer* layer = AcquireLayer();
 
         if (mask && layer) {
             target_->PushLayer(
                 D2D1::LayerParameters(iconRect, mask.Get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE),
-                layer.Get());
+                layer);
             DrawBitmapPixels(pixels, iconRect, cache, cachedGeneration, opacity);
             target_->PopLayer();
         } else {
@@ -21625,16 +21787,13 @@ class Renderer {
         D2D1_RECT_F drawRect = D2D1::RectF(cx - drawW * 0.5f, cy - drawH * 0.5f,
                                            cx + drawW * 0.5f, cy + drawH * 0.5f);
 
-        ComPtr<ID2D1RoundedRectangleGeometry> mask;
-        d2dFactory_->CreateRoundedRectangleGeometry(
-            D2D1::RoundedRect(iconRect, innerR, innerR), &mask);
-        ComPtr<ID2D1Layer> layer;
-        target_->CreateLayer(nullptr, &layer);
+        ComPtr<ID2D1Geometry> mask = GetShapeGeometry(iconRect, innerR, false);
+        ID2D1Layer* layer = AcquireLayer();
 
         if (mask && layer) {
             target_->PushLayer(
                 D2D1::LayerParameters(iconRect, mask.Get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE),
-                layer.Get());
+                layer);
             DrawBitmapPixels(pixels, drawRect, cache, cachedGeneration, opacity);
             target_->PopLayer();
         } else {
@@ -21651,25 +21810,21 @@ class Renderer {
 
         D2D1_RECT_F rect = D2D1::RectF(center.x - radius, center.y - radius,
                                       center.x + radius, center.y + radius);
-        ComPtr<ID2D1EllipseGeometry> ellipse;
-        d2dFactory_->CreateEllipseGeometry(D2D1::Ellipse(center, radius, radius), &ellipse);
-        ComPtr<ID2D1Layer> layer;
-        target_->CreateLayer(nullptr, &layer);
+        ComPtr<ID2D1Geometry> mask = GetShapeGeometry(rect, radius, false);
+        ID2D1Layer* layer = AcquireLayer();
 
-        if (ellipse && layer) {
+        if (mask && layer) {
             target_->PushLayer(D2D1::LayerParameters(
-                                  rect, ellipse.Get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE),
-                              layer.Get());
+                                  rect, mask.Get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE),
+                              layer);
             DrawBitmapPixels(pixels, rect, cache, cachedGeneration, opacity);
             target_->PopLayer();
         } else {
             DrawBitmapPixels(pixels, rect, cache, cachedGeneration, opacity);
         }
 
-        ComPtr<ID2D1SolidColorBrush> border;
-        target_->CreateSolidColorBrush(material_.hairline, &border);
-        if (border) {
-            target_->DrawEllipse(D2D1::Ellipse(center, radius, radius), border.Get(), 1.0f);
+        if (ID2D1SolidColorBrush* border = AcquireBrush(material_.hairline)) {
+            target_->DrawEllipse(D2D1::Ellipse(center, radius, radius), border, 1.0f);
         }
     }
 
@@ -21778,9 +21933,9 @@ class Renderer {
         if (!g_settings.statusCountdownProgress) return;
         const float h = 2.5f;
         D2D1_RECT_F track = D2D1::RectF(left, bottom - h, right, bottom);
-        ComPtr<ID2D1SolidColorBrush> trackBrush;
-        target_->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.08f), &trackBrush);
-        target_->FillRoundedRectangle(D2D1::RoundedRect(track, 1.25f, 1.25f), trackBrush.Get());
+        if (ID2D1SolidColorBrush* trackBrush = AcquireBrush(D2D1::ColorF(1, 1, 1, 0.08f))) {
+            target_->FillRoundedRectangle(D2D1::RoundedRect(track, 1.25f, 1.25f), trackBrush);
+        }
         D2D1_RECT_F fill = D2D1::RectF(track.left, track.top,
                                        track.left + (track.right - track.left) * Clamp(progress, 0.0f, 1.0f),
                                        track.bottom);
@@ -21805,9 +21960,9 @@ class Renderer {
                                         rect.left + 14.0f + badgeSz, cy + badgeSz * 0.5f);
         const float br = badgeSz * 0.35f;
 
-        ComPtr<ID2D1SolidColorBrush> badgeBg;
-        target_->CreateSolidColorBrush(material_.raisedStrong, &badgeBg);
-        target_->FillRoundedRectangle(D2D1::RoundedRect(badge, br, br), badgeBg.Get());
+        if (ID2D1SolidColorBrush* badgeBg = AcquireBrush(material_.raisedStrong)) {
+            target_->FillRoundedRectangle(D2D1::RoundedRect(badge, br, br), badgeBg);
+        }
 
         if (state.clipboard.image && state.clipboard.imagePreview) {
             DrawCoverFitBitmapPixels(*state.clipboard.imagePreview,
@@ -21895,11 +22050,10 @@ class Renderer {
         const D2D1_COLOR_F blurple = D2D1::ColorF(0.345f, 0.396f, 0.949f, 1.0f);
 
         // Icon background plate.
-        ComPtr<ID2D1SolidColorBrush> plateBrush;
-        target_->CreateSolidColorBrush(
-            discordHighlight ? WithAlpha(blurple, 0.28f * settingsOpacity_) : material_.raisedStrong,
-            &plateBrush);
-        target_->FillRoundedRectangle(D2D1::RoundedRect(badge, br, br), plateBrush.Get());
+        if (ID2D1SolidColorBrush* plateBrush = AcquireBrush(
+                discordHighlight ? WithAlpha(blurple, 0.28f * settingsOpacity_) : material_.raisedStrong)) {
+            target_->FillRoundedRectangle(D2D1::RoundedRect(badge, br, br), plateBrush);
+        }
         if (discordHighlight) {
             if (ID2D1SolidColorBrush* ring = AcquireBrush(WithAlpha(blurple, 0.90f * settingsOpacity_))) {
                 target_->DrawRoundedRectangle(D2D1::RoundedRect(badge, br, br), ring, 1.4f);
@@ -21911,18 +22065,16 @@ class Renderer {
                                     notificationIconBitmap_, notificationIconGeneration_, 1.0f);
 
             // Draw a red dot (badge) at the top-right of the app icon
-            ComPtr<ID2D1SolidColorBrush> badgeColor;
-            target_->CreateSolidColorBrush(D2D1::ColorF(1.0f, 0.23f, 0.18f, 1.0f), &badgeColor);
-
             const float dotR = iconSz * 0.13f;
             const float dotX = badge.right - dotR * 0.5f;
             const float dotY = badge.top + dotR * 0.5f;
 
-            target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dotX, dotY), dotR, dotR), badgeColor.Get());
-
-            ComPtr<ID2D1SolidColorBrush> badgeBorder;
-            target_->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.95f), &badgeBorder);
-            target_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(dotX, dotY), dotR, dotR), badgeBorder.Get(), 0.9f);
+            if (ID2D1SolidColorBrush* badgeColor = AcquireBrush(D2D1::ColorF(1.0f, 0.23f, 0.18f, 1.0f))) {
+                target_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dotX, dotY), dotR, dotR), badgeColor);
+            }
+            if (ID2D1SolidColorBrush* badgeBorder = AcquireBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.95f))) {
+                target_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(dotX, dotY), dotR, dotR), badgeBorder, 0.9f);
+            }
         } else {
             const wchar_t* glyph = usingFluentIcons_ ? L"\uEA8F" : L"\uE7E7";
             textBrush_->SetOpacity(0.95f);
@@ -21985,9 +22137,9 @@ class Renderer {
                                         rect.left + 14 + badgeSz, cy + badgeSz * 0.5f);
         const float br = badgeSz * 0.35f; // Softer squircle corners
 
-        ComPtr<ID2D1SolidColorBrush> badgeBg;
-        target_->CreateSolidColorBrush(material_.raisedStrong, &badgeBg);
-        target_->FillRoundedRectangle(D2D1::RoundedRect(badge, br, br), badgeBg.Get());
+        if (ID2D1SolidColorBrush* badgeBg = AcquireBrush(material_.raisedStrong)) {
+            target_->FillRoundedRectangle(D2D1::RoundedRect(badge, br, br), badgeBg);
+        }
 
         const wchar_t* glyph = muted ? L"\uE74F" : (usingFluentIcons_ ? L"\uE767" : L"\uE993");
         textBrush_->SetOpacity(0.95f);
@@ -22028,17 +22180,14 @@ class Renderer {
         const float pct = Clamp(state.volume.displayPercent / 100.0f, 0.0f, 1.0f);
         if (muted) {
             // Muted still shows the level, just drained of colour.
-            ComPtr<ID2D1SolidColorBrush> trackBrush;
-            if (SUCCEEDED(target_->CreateSolidColorBrush(material_.raisedStrong, &trackBrush)) && trackBrush) {
-                target_->FillRoundedRectangle(D2D1::RoundedRect(track, 2.5f, 2.5f), trackBrush.Get());
+            if (ID2D1SolidColorBrush* trackBrush = AcquireBrush(material_.raisedStrong)) {
+                target_->FillRoundedRectangle(D2D1::RoundedRect(track, 2.5f, 2.5f), trackBrush);
             }
             D2D1_RECT_F fill = D2D1::RectF(track.left, track.top,
                                            track.left + (track.right - track.left) * pct,
                                            track.bottom);
-            ComPtr<ID2D1SolidColorBrush> dim;
-            if (SUCCEEDED(target_->CreateSolidColorBrush(
-                    WithAlpha(material_.textSecondary, 0.35f), &dim)) && dim) {
-                target_->FillRoundedRectangle(D2D1::RoundedRect(fill, 2.5f, 2.5f), dim.Get());
+            if (ID2D1SolidColorBrush* dim = AcquireBrush(WithAlpha(material_.textSecondary, 0.35f))) {
+                target_->FillRoundedRectangle(D2D1::RoundedRect(fill, 2.5f, 2.5f), dim);
             }
         } else {
             DrawAccentTrack(track, pct, 2.5f);
@@ -22065,16 +22214,16 @@ class Renderer {
                                         rect.left + 14 + badgeSz, cy + badgeSz * 0.5f);
         const float br = badgeSz * 0.35f;
 
-        ComPtr<ID2D1SolidColorBrush> badgeBg;
-        target_->CreateSolidColorBrush(material_.raisedStrong, &badgeBg);
-        target_->FillRoundedRectangle(D2D1::RoundedRect(badge, br, br), badgeBg.Get());
+        if (ID2D1SolidColorBrush* badgeBg = AcquireBrush(material_.raisedStrong)) {
+            target_->FillRoundedRectangle(D2D1::RoundedRect(badge, br, br), badgeBg);
+        }
 
         const float ringR = badgeSz * 0.30f;
         D2D1_POINT_2F ringCenter = D2D1::Point2F((badge.left + badge.right) * 0.5f,
                                                   (badge.top + badge.bottom) * 0.5f);
-        ComPtr<ID2D1SolidColorBrush> ringTrack;
-        target_->CreateSolidColorBrush(material_.raisedStrong, &ringTrack);
-        target_->DrawEllipse(D2D1::Ellipse(ringCenter, ringR, ringR), ringTrack.Get(), 2.0f);
+        if (ID2D1SolidColorBrush* ringTrack = AcquireBrush(material_.raisedStrong)) {
+            target_->DrawEllipse(D2D1::Ellipse(ringCenter, ringR, ringR), ringTrack, 2.0f);
+        }
 
         ComPtr<ID2D1PathGeometry> geometry;
         d2dFactory_->CreatePathGeometry(&geometry);
@@ -22094,26 +22243,26 @@ class Renderer {
         sink->EndFigure(D2D1_FIGURE_END_OPEN);
         sink->Close();
 
-        ComPtr<ID2D1SolidColorBrush> ringFg;
         D2D1_COLOR_F fgColor = state.timer.isBreak
             ? D2D1::ColorF(0.19f, 0.83f, 0.38f, 1.0f)
             : D2D1::ColorF(1.0f, 0.58f, 0.0f, 1.0f);
         if (state.timer.justFinished) {
             fgColor = D2D1::ColorF(1.0f, 0.23f, 0.18f, 1.0f);
         }
-        target_->CreateSolidColorBrush(fgColor, &ringFg);
-        target_->DrawGeometry(geometry.Get(), ringFg.Get(), 2.4f);
+        if (ID2D1SolidColorBrush* ringFg = AcquireBrush(fgColor)) {
+            target_->DrawGeometry(geometry.Get(), ringFg, 2.4f);
+        }
 
         if (state.timer.active && !state.timer.running) {
-            ComPtr<ID2D1SolidColorBrush> pauseBrush;
-            target_->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.9f), &pauseBrush);
-            const float h = ringR * 0.7f;
-            target_->FillRectangle(
-                D2D1::RectF(ringCenter.x - 2.6f, ringCenter.y - h * 0.5f,
-                            ringCenter.x - 0.8f, ringCenter.y + h * 0.5f), pauseBrush.Get());
-            target_->FillRectangle(
-                D2D1::RectF(ringCenter.x + 0.8f, ringCenter.y - h * 0.5f,
-                            ringCenter.x + 2.6f, ringCenter.y + h * 0.5f), pauseBrush.Get());
+            if (ID2D1SolidColorBrush* pauseBrush = AcquireBrush(D2D1::ColorF(1, 1, 1, 0.9f))) {
+                const float h = ringR * 0.7f;
+                target_->FillRectangle(
+                    D2D1::RectF(ringCenter.x - 2.6f, ringCenter.y - h * 0.5f,
+                                ringCenter.x - 0.8f, ringCenter.y + h * 0.5f), pauseBrush);
+                target_->FillRectangle(
+                    D2D1::RectF(ringCenter.x + 0.8f, ringCenter.y - h * 0.5f,
+                                ringCenter.x + 2.6f, ringCenter.y + h * 0.5f), pauseBrush);
+            }
         }
 
         const float tx = badge.right + 14;
@@ -22145,9 +22294,9 @@ class Renderer {
                                         rect.left + 14 + badgeSz, cy + badgeSz * 0.5f);
         const float br = badgeSz * 0.35f;
 
-        ComPtr<ID2D1SolidColorBrush> badgeBg;
-        target_->CreateSolidColorBrush(material_.raisedStrong, &badgeBg);
-        target_->FillRoundedRectangle(D2D1::RoundedRect(badge, br, br), badgeBg.Get());
+        if (ID2D1SolidColorBrush* badgeBg = AcquireBrush(material_.raisedStrong)) {
+            target_->FillRoundedRectangle(D2D1::RoundedRect(badge, br, br), badgeBg);
+        }
 
         const wchar_t* glyph = nullptr;
         std::wstring label;
@@ -22169,15 +22318,14 @@ class Renderer {
                            textBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
 
         // Draw physical glowing status LED inside the keycap at top-right with padding
-        ComPtr<ID2D1SolidColorBrush> ledBrush;
         D2D1_COLOR_F ledColor = isOn
             ? D2D1::ColorF(0.19f, 0.83f, 0.38f, 1.0f)   // Green glowing LED for ON
             : D2D1::ColorF(1.0f,  1.0f,  1.0f,  0.22f);  // Dim white for OFF
-        target_->CreateSolidColorBrush(ledColor, &ledBrush);
-
-        const float ledR = 2.2f;
-        D2D1_POINT_2F ledCenter = D2D1::Point2F(badge.right - 5.5f, badge.top + 5.5f);
-        target_->FillEllipse(D2D1::Ellipse(ledCenter, ledR, ledR), ledBrush.Get());
+        if (ID2D1SolidColorBrush* ledBrush = AcquireBrush(ledColor)) {
+            const float ledR = 2.2f;
+            D2D1_POINT_2F ledCenter = D2D1::Point2F(badge.right - 5.5f, badge.top + 5.5f);
+            target_->FillEllipse(D2D1::Ellipse(ledCenter, ledR, ledR), ledBrush);
+        }
 
         // Draw label text ("Caps Lock" / "Num Lock") - increased font size and vertically centered
         const float tx = badge.right + 14.0f;
@@ -22212,9 +22360,9 @@ class Renderer {
                                         rect.left + 14 + badgeSz, cy + badgeSz * 0.5f);
         const float br = badgeSz * 0.35f;
 
-        ComPtr<ID2D1SolidColorBrush> badgeBg;
-        target_->CreateSolidColorBrush(material_.raisedStrong, &badgeBg);
-        target_->FillRoundedRectangle(D2D1::RoundedRect(badge, br, br), badgeBg.Get());
+        if (ID2D1SolidColorBrush* badgeBg = AcquireBrush(material_.raisedStrong)) {
+            target_->FillRoundedRectangle(D2D1::RoundedRect(badge, br, br), badgeBg);
+        }
 
         const wchar_t* glyph = usingFluentIcons_ ? L"\uECF0" : L"\uE88E";
         textBrush_->SetOpacity(0.95f);
@@ -22228,14 +22376,13 @@ class Renderer {
         }
         textBrush_->SetOpacity(0.90f);
 
-        ComPtr<ID2D1SolidColorBrush> dotBrush;
         D2D1_COLOR_F dotColor = connected
             ? D2D1::ColorF(0.19f, 0.83f, 0.38f, 1.0f)
             : D2D1::ColorF(1.0f,  0.27f, 0.22f, 1.0f);
-        target_->CreateSolidColorBrush(dotColor, &dotBrush);
-
-        D2D1_POINT_2F dotCenter = D2D1::Point2F(badge.right - 4.5f, badge.bottom - 4.5f);
-        target_->FillEllipse(D2D1::Ellipse(dotCenter, 4.5f, 4.5f), dotBrush.Get());
+        if (ID2D1SolidColorBrush* dotBrush = AcquireBrush(dotColor)) {
+            D2D1_POINT_2F dotCenter = D2D1::Point2F(badge.right - 4.5f, badge.bottom - 4.5f);
+            target_->FillEllipse(D2D1::Ellipse(dotCenter, 4.5f, 4.5f), dotBrush);
+        }
 
         const float tx = badge.right + 14.0f;
         const bool showBar = g_settings.statusCountdownProgress;
@@ -22277,9 +22424,9 @@ class Renderer {
                                         rect.left + 14.0f + badgeSz, cy + badgeSz * 0.5f);
         const float br = badgeSz * 0.35f;
 
-        ComPtr<ID2D1SolidColorBrush> badgeBg;
-        target_->CreateSolidColorBrush(material_.raisedStrong, &badgeBg);
-        target_->FillRoundedRectangle(D2D1::RoundedRect(badge, br, br), badgeBg.Get());
+        if (ID2D1SolidColorBrush* badgeBg = AcquireBrush(material_.raisedStrong)) {
+            target_->FillRoundedRectangle(D2D1::RoundedRect(badge, br, br), badgeBg);
+        }
 
         const bool isOn = state.doNotDisturb.enabled;
         const wchar_t* glyph = isOn ? L"\uE7ED" : L"\uEA8F";
@@ -22293,15 +22440,14 @@ class Renderer {
             iconFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
         }
 
-        ComPtr<ID2D1SolidColorBrush> ledBrush;
         D2D1_COLOR_F ledColor = isOn
             ? D2D1::ColorF(0.19f, 0.83f, 0.38f, 1.0f)
             : D2D1::ColorF(1.0f,  1.0f,  1.0f,  0.22f);
-        target_->CreateSolidColorBrush(ledColor, &ledBrush);
-
-        const float ledR = 2.2f;
-        D2D1_POINT_2F ledCenter = D2D1::Point2F(badge.right - 5.5f, badge.top + 5.5f);
-        target_->FillEllipse(D2D1::Ellipse(ledCenter, ledR, ledR), ledBrush.Get());
+        if (ID2D1SolidColorBrush* ledBrush = AcquireBrush(ledColor)) {
+            const float ledR = 2.2f;
+            D2D1_POINT_2F ledCenter = D2D1::Point2F(badge.right - 5.5f, badge.top + 5.5f);
+            target_->FillEllipse(D2D1::Ellipse(ledCenter, ledR, ledR), ledBrush);
+        }
 
         const float tx = badge.right + 14.0f;
         D2D1_RECT_F labelRect = D2D1::RectF(tx, cy - 9.0f, rect.right - 46.0f, cy + 11.0f);
@@ -22385,19 +22531,19 @@ class Renderer {
                                         rect.left + 14 + badgeSz, cy + badgeSz * 0.5f);
         const float br = badgeSz * 0.35f;
 
-        ComPtr<ID2D1SolidColorBrush> badgeBg;
-        target_->CreateSolidColorBrush(material_.raisedStrong, &badgeBg);
-        target_->FillRoundedRectangle(D2D1::RoundedRect(badge, br, br), badgeBg.Get());
+        if (ID2D1SolidColorBrush* badgeBg = AcquireBrush(material_.raisedStrong)) {
+            target_->FillRoundedRectangle(D2D1::RoundedRect(badge, br, br), badgeBg);
+        }
 
         DrawBluetoothCategoryIcon(badge, state.bluetoothDevice.category);
 
-        ComPtr<ID2D1SolidColorBrush> dotBrush;
         D2D1_COLOR_F dotColor = connected
             ? D2D1::ColorF(0.19f, 0.83f, 0.38f, 1.0f)
             : D2D1::ColorF(1.0f, 0.27f, 0.22f, 1.0f);
-        target_->CreateSolidColorBrush(dotColor, &dotBrush);
-        D2D1_POINT_2F dotCenter = D2D1::Point2F(badge.right - 4.5f, badge.bottom - 4.5f);
-        target_->FillEllipse(D2D1::Ellipse(dotCenter, 4.5f, 4.5f), dotBrush.Get());
+        if (ID2D1SolidColorBrush* dotBrush = AcquireBrush(dotColor)) {
+            D2D1_POINT_2F dotCenter = D2D1::Point2F(badge.right - 4.5f, badge.bottom - 4.5f);
+            target_->FillEllipse(D2D1::Ellipse(dotCenter, 4.5f, 4.5f), dotBrush);
+        }
 
         const float tx = badge.right + 14.0f;
         const bool showBar = g_settings.statusCountdownProgress;
@@ -22434,20 +22580,20 @@ class Renderer {
 
             D2D1_RECT_F batRect = D2D1::RectF(batLeft, batY - bh * 0.5f,
                                               batLeft + bw, batY + bh * 0.5f);
-            ComPtr<ID2D1SolidColorBrush> batBorder;
-            target_->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.75f), &batBorder);
-            target_->DrawRoundedRectangle(D2D1::RoundedRect(batRect, 1.5f, 1.5f), batBorder.Get(), 1.2f);
-            D2D1_RECT_F nub = D2D1::RectF(batRect.right, batY - 2.0f, batRect.right + nubW, batY + 2.0f);
-            target_->FillRectangle(nub, batBorder.Get());
+            if (ID2D1SolidColorBrush* batBorder = AcquireBrush(D2D1::ColorF(1, 1, 1, 0.75f))) {
+                target_->DrawRoundedRectangle(D2D1::RoundedRect(batRect, 1.5f, 1.5f), batBorder, 1.2f);
+                D2D1_RECT_F nub = D2D1::RectF(batRect.right, batY - 2.0f, batRect.right + nubW, batY + 2.0f);
+                target_->FillRectangle(nub, batBorder);
+            }
 
             const float pct = Clamp(battery / 100.0f, 0.0f, 1.0f);
             D2D1_RECT_F fill = D2D1::RectF(batRect.left + 1.5f, batRect.top + 1.5f,
                                            batRect.left + 1.5f + (bw - 3.0f) * pct, batRect.bottom - 1.5f);
-            ComPtr<ID2D1SolidColorBrush> fillBrush;
             D2D1_COLOR_F fillColor = battery <= 20 ? D2D1::ColorF(1.0f, 0.23f, 0.18f, 1.0f)
                                                     : D2D1::ColorF(1, 1, 1, 0.92f);
-            target_->CreateSolidColorBrush(fillColor, &fillBrush);
-            target_->FillRoundedRectangle(D2D1::RoundedRect(fill, 0.8f, 0.8f), fillBrush.Get());
+            if (ID2D1SolidColorBrush* fillBrush = AcquireBrush(fillColor)) {
+                target_->FillRoundedRectangle(D2D1::RoundedRect(fill, 0.8f, 0.8f), fillBrush);
+            }
 
             wchar_t pctBuf[16] = {};
             swprintf_s(pctBuf, L"%d%%", battery);
@@ -22749,9 +22895,8 @@ class Renderer {
         // Key hint chip: "Esc" while empty, the return arrow once there is text.
         const D2D1_RECT_F chip = D2D1::RectF(field.right - 44.0f, midY - 10.0f,
                                              field.right - 12.0f, midY + 10.0f);
-        ComPtr<ID2D1SolidColorBrush> chipFill;
-        if (SUCCEEDED(target_->CreateSolidColorBrush(material_.hairline, &chipFill)) && chipFill) {
-            target_->FillRoundedRectangle(D2D1::RoundedRect(chip, 6.0f, 6.0f), chipFill.Get());
+        if (ID2D1SolidColorBrush* chipFill = AcquireBrush(material_.hairline)) {
+            target_->FillRoundedRectangle(D2D1::RoundedRect(chip, 6.0f, 6.0f), chipFill);
         }
         mutedBrush_->SetOpacity(0.75f);
         if (ui.text.empty()) {
@@ -22793,13 +22938,12 @@ class Renderer {
 
             const float ox = areaLeft - scroll;
             if (ui.selectAll) {
-                ComPtr<ID2D1SolidColorBrush> sel;
-                if (SUCCEEDED(target_->CreateSolidColorBrush(WithAlpha(material_.accent, 0.32f), &sel)) && sel) {
+                if (ID2D1SolidColorBrush* sel = AcquireBrush(WithAlpha(material_.accent, 0.32f))) {
                     target_->FillRoundedRectangle(
                         D2D1::RoundedRect(D2D1::RectF(ox - 2.0f, midY - 10.0f,
                                                       ox + tm.widthIncludingTrailingWhitespace + 2.0f,
                                                       midY + 10.0f), 4.0f, 4.0f),
-                        sel.Get());
+                        sel);
                 }
             }
             textBrush_->SetOpacity(0.98f);
@@ -23068,9 +23212,9 @@ class Renderer {
                                         rect.left + 14 + badgeSz, cy + badgeSz * 0.5f);
         const float br = badgeSz * 0.35f;
 
-        ComPtr<ID2D1SolidColorBrush> badgeBg;
-        target_->CreateSolidColorBrush(material_.raisedStrong, &badgeBg);
-        target_->FillRoundedRectangle(D2D1::RoundedRect(badge, br, br), badgeBg.Get());
+        if (ID2D1SolidColorBrush* badgeBg = AcquireBrush(material_.raisedStrong)) {
+            target_->FillRoundedRectangle(D2D1::RoundedRect(badge, br, br), badgeBg);
+        }
 
         // Draw battery vector icon
         const float bx = badge.left + badgeSz * 0.25f;
@@ -23079,28 +23223,25 @@ class Renderer {
         const float bh = badgeSz * 0.44f;
         D2D1_RECT_F batRect = D2D1::RectF(bx, by, bx + bw, by + bh);
 
-        ComPtr<ID2D1SolidColorBrush> batBorder;
-        target_->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.85f), &batBorder);
-        target_->DrawRoundedRectangle(D2D1::RoundedRect(batRect, 2, 2), batBorder.Get(), 1.5f);
-
-        // Battery Terminal (Nub)
-        D2D1_RECT_F nubRect = D2D1::RectF(batRect.right, cy - 3, batRect.right + 2.5f, cy + 3);
-        target_->FillRectangle(nubRect, batBorder.Get());
+        if (ID2D1SolidColorBrush* batBorder = AcquireBrush(D2D1::ColorF(1, 1, 1, 0.85f))) {
+            target_->DrawRoundedRectangle(D2D1::RoundedRect(batRect, 2, 2), batBorder, 1.5f);
+            // Battery Terminal (Nub)
+            D2D1_RECT_F nubRect = D2D1::RectF(batRect.right, cy - 3, batRect.right + 2.5f, cy + 3);
+            target_->FillRectangle(nubRect, batBorder);
+        }
 
         // Battery Fill
         const float pct = Clamp(state.battery.percent / 100.0f, 0.0f, 1.0f);
         D2D1_RECT_F fillRect = D2D1::RectF(batRect.left + 2, batRect.top + 2,
                                            batRect.left + 2 + (bw - 4) * pct, batRect.bottom - 2);
 
-        ComPtr<ID2D1SolidColorBrush> batFill;
-        if (state.battery.low) {
-            target_->CreateSolidColorBrush(D2D1::ColorF(1.0f, 0.23f, 0.18f, 1.0f), &batFill); // Red
-        } else if (state.battery.charging) {
-            target_->CreateSolidColorBrush(D2D1::ColorF(0.19f, 0.83f, 0.38f, 1.0f), &batFill); // Green
-        } else {
-            target_->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.95f), &batFill); // White
+        const D2D1_COLOR_F batFillColor = state.battery.low
+            ? D2D1::ColorF(1.0f, 0.23f, 0.18f, 1.0f)   // Red
+            : (state.battery.charging ? D2D1::ColorF(0.19f, 0.83f, 0.38f, 1.0f)   // Green
+                                      : D2D1::ColorF(1, 1, 1, 0.95f));            // White
+        if (ID2D1SolidColorBrush* batFill = AcquireBrush(batFillColor)) {
+            target_->FillRoundedRectangle(D2D1::RoundedRect(fillRect, 1, 1), batFill);
         }
-        target_->FillRoundedRectangle(D2D1::RoundedRect(fillRect, 1, 1), batFill.Get());
 
         // Text Labels
         const float tx = badge.right + 14;
@@ -23380,6 +23521,7 @@ class Renderer {
     float        specPeakVel_[kSpectrumBands] = {};
     float        progressAmp_ = 1.0f;   // wavy/squiggle bar: wave strength, eases to 0 while paused
     double       progressLastTime_ = -1.0;
+    std::vector<D2D1_POINT_2F> progressPts_;
 
     // ── Source switch + dock ────────────────────────────────────────────────
     int          swapPhase_ = 0;        // kSwapNone
@@ -26278,9 +26420,14 @@ DWORD WINAPI RenderThreadProc(void*) {
         volumeBarSpring.Step(dt * speed, 520.0f, 46.0f);
         snapshot.volume.displayPercent = volumeBarSpring.value;
 
-        {
-            std::lock_guard lock(g_stateMutex);
-            g_state.system.renderFps = ClampInt(static_cast<int>(1.0f / std::max(dt, 0.001f) + 0.5f), 0, 1000);
+        if (systemMetricsVisible) {
+            const int curRenderFps = ClampInt(static_cast<int>(1.0f / std::max(dt, 0.001f) + 0.5f), 0, 1000);
+            static int s_lastWrittenRenderFps = -1;
+            if (curRenderFps != s_lastWrittenRenderFps) {
+                s_lastWrittenRenderFps = curRenderFps;
+                std::lock_guard lock(g_stateMutex);
+                g_state.system.renderFps = curRenderFps;
+            }
         }
 
         const bool draggingOrHover = hover || ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0 && PtInRect(&pillRect, cursor));
@@ -26301,23 +26448,27 @@ DWORD WINAPI RenderThreadProc(void*) {
             needsRender = true;
         }
 
-        // Active Monitor Tracking & dynamic DPI scaling
+        // Active Monitor Tracking & dynamic DPI scaling (rate-limited to ~4Hz unless layout is dirty)
         {
-            HMONITOR currentAnchor = nullptr;
-            GetAnchorWorkRect(&currentAnchor);
-            const float currentDpi = GetMonitorDpiScale(currentAnchor);
+            static double s_lastDpiCheck = -1.0;
             static HMONITOR s_lastAnchorMon = nullptr;
             static float s_lastDpi = 0.0f;
-            if (currentAnchor != s_lastAnchorMon || currentDpi != s_lastDpi) {
-                s_lastAnchorMon = currentAnchor;
-                s_lastDpi = currentDpi;
-                std::lock_guard lock(g_settingsMutex);
-                if (g_settings.autoDpiScale) {
-                    g_settings.sizeScale = g_settings.baseSizeScale * currentDpi;
-                } else {
-                    g_settings.sizeScale = g_settings.baseSizeScale;
+            if (s_lastDpiCheck < 0.0 || (now - s_lastDpiCheck) >= 0.25 || g_layoutDirty.load(std::memory_order_relaxed)) {
+                s_lastDpiCheck = now;
+                HMONITOR currentAnchor = nullptr;
+                GetAnchorWorkRect(&currentAnchor);
+                const float currentDpi = GetMonitorDpiScale(currentAnchor);
+                if (currentAnchor != s_lastAnchorMon || currentDpi != s_lastDpi) {
+                    s_lastAnchorMon = currentAnchor;
+                    s_lastDpi = currentDpi;
+                    std::lock_guard lock(g_settingsMutex);
+                    if (g_settings.autoDpiScale) {
+                        g_settings.sizeScale = g_settings.baseSizeScale * currentDpi;
+                    } else {
+                        g_settings.sizeScale = g_settings.baseSizeScale;
+                    }
+                    g_layoutDirty = true;
                 }
-                g_layoutDirty = true;
             }
         }
 
@@ -26418,8 +26569,12 @@ DWORD WINAPI RenderThreadProc(void*) {
             needsRender = true;
         }
 
-        // Privacy dots
-        if (snapshot.system.micActive || snapshot.system.cameraActive) {
+        // Privacy dots (static indicators — repaint only on state transitions)
+        static bool prevMicInd = false;
+        static bool prevCamInd = false;
+        if (micIndicatorActive != prevMicInd || camIndicatorActive != prevCamInd) {
+            prevMicInd = micIndicatorActive;
+            prevCamInd = camIndicatorActive;
             needsRender = true;
         }
 
@@ -26511,27 +26666,35 @@ DWORD WINAPI RenderThreadProc(void*) {
                                      snapshot.system.diskFreePercent != prevDisk ||
                                      (g_settings.realGameFps && snapshot.system.gameFps != prevGameFps));
 
-        uint32_t discSpeakMask = 0;
-        for (size_t i = 0; i < snapshot.discord.members.size() && i < 16; ++i) {
-            if (snapshot.discord.members[i].speaking) discSpeakMask |= (1u << i);
-            if (snapshot.discord.members[i].muted || snapshot.discord.members[i].deafened) {
-                discSpeakMask |= (1u << (16 + i));
+        const bool discordTabVisible =
+            (primary.kind == IslandKind::Idle || primary.kind == IslandKind::Media) &&
+            !isFullscreen && !gameMetricsPresent && (pinned || isHoverExpanded) &&
+            (metricTabIdx == DiscordTabIndex(g_settings));
+        uint32_t discSpeakMask = prevDiscSpeakMask;
+        if (discordTabVisible) {
+            discSpeakMask = 0;
+            for (size_t i = 0; i < snapshot.discord.members.size() && i < 16; ++i) {
+                if (snapshot.discord.members[i].speaking) discSpeakMask |= (1u << i);
+                if (snapshot.discord.members[i].muted || snapshot.discord.members[i].deafened) {
+                    discSpeakMask |= (1u << (16 + i));
+                }
             }
         }
         const bool discordChanged = g_settings.discordEnabled && (
-            snapshot.discord.running != prevDiscRunning ||
-            snapshot.discord.appMuted != prevDiscMuted ||
-            snapshot.discord.appVolumePercent != prevDiscVol ||
-            snapshot.discord.unreadCount != prevDiscUnread ||
-            snapshot.discord.tier3Connected != prevDiscT3 ||
-            snapshot.discord.voiceConnected != prevDiscVoice ||
-            snapshot.discord.selfMute != prevDiscSelfMute ||
-            snapshot.discord.selfDeaf != prevDiscSelfDeaf ||
             snapshot.discord.incomingCall != prevDiscCall ||
-            snapshot.discord.members.size() != prevDiscMembers ||
-            discSpeakMask != prevDiscSpeakMask ||
-            snapshot.discord.windowPeek != prevDiscPeek ||
-            snapshot.discord.statusNotice != prevDiscNotice);
+            (discordTabVisible && (
+                snapshot.discord.running != prevDiscRunning ||
+                snapshot.discord.appMuted != prevDiscMuted ||
+                snapshot.discord.appVolumePercent != prevDiscVol ||
+                snapshot.discord.unreadCount != prevDiscUnread ||
+                snapshot.discord.tier3Connected != prevDiscT3 ||
+                snapshot.discord.voiceConnected != prevDiscVoice ||
+                snapshot.discord.selfMute != prevDiscSelfMute ||
+                snapshot.discord.selfDeaf != prevDiscSelfDeaf ||
+                snapshot.discord.members.size() != prevDiscMembers ||
+                discSpeakMask != prevDiscSpeakMask ||
+                snapshot.discord.windowPeek != prevDiscPeek ||
+                snapshot.discord.statusNotice != prevDiscNotice)));
 
         if (snapshot.media.artGeneration != prevArtGen ||
             snapshot.media.sourceIconGeneration != prevSrcIconGen ||
@@ -26687,10 +26850,9 @@ DWORD WINAPI RenderThreadProc(void*) {
         setHighResTimer(lastAnimatingAt >= 0.0 && now - lastAnimatingAt < kHighResTimerHoldSec);
 
         if (!needsRender) {
-            // Nothing changed on screen, so poll at ~60Hz rather than the target
-            // frame rate. Accuracy does not matter here -- this is a poll interval,
-            // not frame pacing -- so it runs at whatever resolution is in effect.
-            WaitForSingleObject(g_stopEvent, 16);
+            // Nothing changed on screen; wait up to 16ms while waking immediately
+            // for window input/messages (clicks, hotkeys, alerts) or shutdown.
+            MsgWaitForMultipleObjects(1, &g_stopEvent, FALSE, 16, QS_ALLINPUT);
             nextFrameTarget = std::chrono::steady_clock::now();
         } else if (springsAnimating && g_settings.targetFps <= 0 && SUCCEEDED(DwmFlush())) {
             // Auto FPS while the island is resizing: block until DWM's next
