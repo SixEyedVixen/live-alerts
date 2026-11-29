@@ -51,7 +51,7 @@ jobs:
           }
           $version = $versionMatch.Groups[1].Value
 
-          $bridgePath = "sunbird-live-alerts-bridge/index.js"
+          $bridgePath = "sunbird-live-alerts-bridge/live-alerts-bridge.js"
           if (-not (Test-Path $bridgePath)) { throw "Missing $bridgePath" }
           node --check $bridgePath
           if ($LASTEXITCODE -ne 0) {
