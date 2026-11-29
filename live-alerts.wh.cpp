@@ -1,7 +1,7 @@
 // ==WindhawkMod==
 // @id              live-alerts
 // @name            Live Alerts
-// @description     Deeply customizable Windows HUD & alert overlay featuring live media, synced lyrics, ETW game FPS, Discord Phoenix (Sunbird) voice/calls, hardware stats, and deep-sleep idle parking.
+// @description     Deeply customizable Windows HUD & alert overlay featuring live media, synced lyrics, ETW game FPS, Discord Phoenix (Sunbird) voice/calls, Exoplanetes achievement alerts, hardware stats, and deep-sleep idle parking.
 // @version         1.0.0
 // @author          SixEyedVixen
 // @github          https://github.com/SixEyedVixen
@@ -28,6 +28,7 @@ A deeply customizable, native Direct2D desktop overlay and HUD for Windows, buil
   - **Tier 3 (Sunbird Bridge):** Toggleable localhost WebSocket + HTTP server (`127.0.0.1:6469`) for live voice channel participants, active speaker rings, 2-way Mute/Deafen/Leave controls, incoming call Accept/Decline pills, and unread DM/mention previews.
 - **Media & Live Synced Lyrics:** Cross-source SMTC playback controls, audio visualizer, optional collapsed lyrics strip, immersive lyrics view, LRCLIB disk cache, and per-output Bluetooth/speaker timing offset.
 - **Hardware & System HUD:** CPU, RAM, GPU, Disk, live network throughput, Windows volume/brightness/battery/Bluetooth/USB/CapsLock/DND status alerts, and hardware mic/camera privacy dots.
+- **Achievement Alerts (`Modules.AchievementAlertsEnabled`):** Native Direct2D achievement unlock and progress popups driven by **Exoplanetes** via deep-sleep-safe `WM_COPYDATA` (`'LAEV'`) or the localhost HTTP/WebSocket bridge (`127.0.0.1:6469`).
 - **File Tray & Quick Lookup:** Drag files/snippets onto the overlay to park references cleanly, or press **Ctrl+Alt+Space** for dictionary/Wikipedia lookup.
 - **Themes, Blur & Acrylic:** Eight built-in themes plus custom `#RRGGBBAA` hex colors and Windows DWM blur/acrylic backdrops (requires **Windows Settings > Personalization > Colors > Transparency effects**).
 
@@ -204,6 +205,12 @@ A deeply customizable, native Direct2D desktop overlay and HUD for Windows, buil
   - NotificationRespectDnD: true
     $name: Suppress alerts during Windows Do Not Disturb
     $description: Suppresses Live Alerts notification popups when Windows Do Not Disturb is active.
+  - AchievementAlertsEnabled: true
+    $name: Achievement alerts (Exoplanetes / Bridge)
+    $description: Show native achievement unlock and progress popups received from Exoplanetes or the localhost bridge.
+  - AchievementAlertDurationMs: 5500
+    $name: Achievement alert duration (ms)
+    $description: How long each achievement alert remains visible (1500 to 15000 ms).
   - DoNotDisturbIndicator: true
     $name: Do Not Disturb status alert
     $description: Shows an alert card when Windows Do Not Disturb is toggled.
@@ -617,6 +624,7 @@ A deeply customizable, native Direct2D desktop overlay and HUD for Windows, buil
 #include <unordered_map>
 #include <utility>
 #include <vector>
+#include <deque>
 #include <set>
 #include <winrt/base.h>
 #include <winrt/Windows.Foundation.h>
@@ -661,6 +669,7 @@ constexpr UINT WM_APP_APPLY_HOTKEY = WM_APP + 0x447;
 constexpr UINT WM_APP_APPLY_BACKDROP = WM_APP + 0x448;
 constexpr int ID_HIDE_SHOW_HOTKEY = 1;
 constexpr int ID_LOOKUP_HOTKEY = 2;
+constexpr ULONG_PTR kLiveAlertsCopyDataMagic = 0x4C414556;  // 'LAEV'
 constexpr float kRenderPadX = 28.0f;
 constexpr float kRenderPadY = 22.0f;
 constexpr UINT kClipboardImageThumbMaxDim = 160;  // longer-side cap for the clipboard image thumbnail
@@ -995,6 +1004,7 @@ enum class IslandKind {
     Split,
     Lookup,
     DiscordCall,
+    Achievement,
 };
 
 enum class BluetoothDeviceCategory {
@@ -1257,6 +1267,8 @@ struct Settings {
     bool hardwareMonitorModule = true;
     bool doNotDisturbIndicator = true;
     bool notificationRespectDnD = true;
+    bool achievementAlertsEnabled = true;
+    int achievementAlertDurationMs = 5500;
 
     // ── Premium material / redesign ──────────────────────────────────────────
     bool materialDepth = true;      // downward depth shading + accent bloom
@@ -1417,6 +1429,25 @@ struct NotificationSnapshot {
     std::wstring body;
     PixelsRef icon;
     double expiresAt = 0.0;
+};
+
+struct AchievementSnapshot {
+    bool active = false;
+    std::wstring source;
+    std::wstring appId;
+    std::wstring game;
+    std::wstring achievementId;
+    std::wstring title;
+    std::wstring description;
+    std::wstring iconPath;
+    PixelsRef icon;
+    bool unlocked = true;
+    double progress = 1.0;
+    double maxProgress = 1.0;
+    int64_t unlockTime = 0;
+    double startedAt = 0.0;
+    double expiresAt = 0.0;
+    double durationSec = 5.5;
 };
 
 struct VolumeSnapshot {
@@ -1695,6 +1726,7 @@ struct SharedState {
     std::vector<MediaSourceInfo> mediaSources;  // stable dock order
     ClipboardSnapshot clipboard;
     NotificationSnapshot notification;
+    AchievementSnapshot achievement;
     VolumeSnapshot volume;
     BrightnessSnapshot brightness;
     CapsLockSnapshot capsLock;
@@ -1770,6 +1802,8 @@ Settings GetSettingsCopy() {
 
 std::mutex g_stateMutex;
 SharedState g_state;
+std::deque<AchievementSnapshot> g_achievementQueue;
+constexpr size_t kMaxAchievementQueue = 16;
 std::atomic<uint64_t> g_artGenerationCounter = 0;
 
 HWND g_hwnd = nullptr;
@@ -2238,6 +2272,8 @@ const wchar_t* Loc(const wchar_t* english) {
         {L"Auto", {nullptr, L"Auto", L"Automático", L"Automatisch", L"Automático", L"Automatico", L"Авто", L"Otomatik", L"स्वचालित", L"自动", L"自動", L"자동"}},
         {L"Playing from %s", {nullptr, L"Lecture depuis %s", L"Reproduciendo desde %s", L"Wiedergabe über %s", L"Reproduzindo em %s", L"In riproduzione da %s", L"Воспроизводится в %s", L"%s üzerinden oynatılıyor", L"%s से चल रहा है", L"正在 %s 中播放", L"%s で再生中", L"%s에서 재생 중"}},
         {L"Paused in %s", {nullptr, L"En pause dans %s", L"En pausa en %s", L"Pausiert in %s", L"Pausado em %s", L"In pausa in %s", L"Приостановлено в %s", L"%s içinde duraklatıldı", L"%s में रोका गया", L"已在 %s 中暂停", L"%s で一時停止中", L"%s에서 일시 중지됨"}},
+        {L"Achievement Unlocked", {nullptr, L"Succès déverrouillé", L"Logro desbloqueado", L"Erfolg freigeschaltet", L"Conquista desbloqueada", L"Obiettivo sbloccato", L"Достижение разблокировано", L"Başarım Açıldı", L"उपलब्धि अनलॉक हुई", L"成就已解锁", L"実績解除", L"도전 과제 달성"}},
+        {L"Achievement Progress", {nullptr, L"Progression du succès", L"Progreso del logro", L"Erfolgsfortschritt", L"Progresso da conquista", L"Progresso obiettivo", L"Прогресс достижения", L"Başarım İlerlemesi", L"उपलब्धि प्रगति", L"成就进度", L"実績の進捗", L"도전 과제 진행"}},
     };
 
     const int langIndex = g_uiLanguage.load(std::memory_order_relaxed);
@@ -3303,6 +3339,11 @@ void LoadSettings() {
     next.bluetoothShowBattery = Wh_GetIntSetting(L"Modules.BluetoothShowBattery") != 0;
     next.doNotDisturbIndicator = Wh_GetIntSetting(L"Modules.DoNotDisturbIndicator") != 0;
     next.notificationRespectDnD = Wh_GetIntSetting(L"Modules.NotificationRespectDnD") != 0;
+    next.achievementAlertsEnabled = Wh_GetIntSetting(L"Modules.AchievementAlertsEnabled") != 0;
+    {
+        const int durMs = Wh_GetIntSetting(L"Modules.AchievementAlertDurationMs");
+        next.achievementAlertDurationMs = (durMs > 0) ? ClampInt(durMs, 1500, 15000) : 5500;
+    }
 
     // ── Premium material / redesign ──────────────────────────────────────────
     {
@@ -3716,6 +3757,7 @@ void LoadSettings() {
     bool hotkeySettingChanged = false;
     bool backdropChanged = false;
     bool capsLockChanged = false;
+    const bool achDisabled = !next.achievementAlertsEnabled;
     {
         std::lock_guard lock(g_settingsMutex);
         cityChanged = next.weatherCity != g_settings.weatherCity;
@@ -3733,6 +3775,11 @@ void LoadSettings() {
             std::fabs(next.backdropFillAlpha - g_settings.backdropFillAlpha) > 0.001f ||
             next.alwaysOnTop != g_settings.alwaysOnTop;
         g_settings = std::move(next);
+    }
+    if (achDisabled) {
+        std::lock_guard lock(g_stateMutex);
+        g_state.achievement = AchievementSnapshot{};
+        g_achievementQueue.clear();
     }
     g_layoutDirty = true;
     if (cityChanged && g_settingsChangedEvent) {
@@ -4868,6 +4915,58 @@ bool IconToPixels(HICON icon, UINT size, BitmapPixels* outPixels) {
 PixelsRef IconToPixelsRef(HICON icon, UINT size) {
     BitmapPixels px;
     return IconToPixels(icon, size, &px) ? PixelsRef(std::move(px)) : PixelsRef();
+}
+
+PixelsRef LoadImageFileToPixelsRef(const std::wstring& rawPath) {
+    if (rawPath.empty()) {
+        return PixelsRef();
+    }
+
+    std::wstring path = rawPath;
+    if (path.size() >= 8 && _wcsnicmp(path.c_str(), L"file:///", 8) == 0) {
+        path = path.substr(8);
+    }
+    std::replace(path.begin(), path.end(), L'/', L'\\');
+
+    WIN32_FILE_ATTRIBUTE_DATA attr = {};
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &attr) ||
+        (attr.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        return PixelsRef();
+    }
+
+    constexpr uint64_t kMaxIconBytes = 4ULL * 1024ULL * 1024ULL;
+    const uint64_t fileSize =
+        (static_cast<uint64_t>(attr.nFileSizeHigh) << 32) | attr.nFileSizeLow;
+    if (fileSize == 0 || fileSize > kMaxIconBytes) {
+        return PixelsRef();
+    }
+
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return PixelsRef();
+    }
+
+    std::vector<uint8_t> bytes(static_cast<size_t>(fileSize));
+    size_t totalRead = 0;
+    while (totalRead < bytes.size()) {
+        DWORD chunk = 0;
+        if (!ReadFile(file, bytes.data() + totalRead,
+                      static_cast<DWORD>(bytes.size() - totalRead), &chunk, nullptr) ||
+            chunk == 0) {
+            break;
+        }
+        totalRead += chunk;
+    }
+    CloseHandle(file);
+
+    if (totalRead != bytes.size()) {
+        return PixelsRef();
+    }
+
+    BitmapPixels decoded;
+    return DecodeImageBytesToPixels(bytes, &decoded) ? PixelsRef(std::move(decoded)) : PixelsRef();
 }
 
 bool ProcessImageNameForPid(DWORD pid, std::wstring* imageName) {
@@ -7536,16 +7635,35 @@ std::wstring JsonStringUnescape(const std::string& raw) {
                 case '/': out.push_back('/'); ++i; break;
                 case 'u': {
                     if (i + 5 < raw.size()) {
-                        std::string hexNarrow = raw.substr(i + 2, 4);
-                        std::wstring hexWide = AsciiToWide(hexNarrow);
-                        wchar_t code = static_cast<wchar_t>(wcstoul(hexWide.c_str(), nullptr, 16));
-                        char utf8buf[4] = {};
-                        int outLen = WideCharToMultiByte(CP_UTF8, 0, &code, 1, utf8buf,
+                        auto parseHex4 = [&](size_t pos) -> wchar_t {
+                            std::string hexNarrow = raw.substr(pos, 4);
+                            std::wstring hexWide = AsciiToWide(hexNarrow);
+                            return static_cast<wchar_t>(wcstoul(hexWide.c_str(), nullptr, 16));
+                        };
+                        const wchar_t code = parseHex4(i + 2);
+                        char utf8buf[8] = {};
+                        int outLen = 0;
+                        if (code >= 0xD800 && code <= 0xDBFF &&
+                            i + 11 < raw.size() && raw[i + 6] == '\\' && raw[i + 7] == 'u') {
+                            const wchar_t low = parseHex4(i + 8);
+                            if (low >= 0xDC00 && low <= 0xDFFF) {
+                                const wchar_t pair[2] = {code, low};
+                                outLen = WideCharToMultiByte(CP_UTF8, 0, pair, 2, utf8buf,
+                                                             sizeof(utf8buf), nullptr, nullptr);
+                                i += 11;
+                            } else {
+                                outLen = WideCharToMultiByte(CP_UTF8, 0, &code, 1, utf8buf,
+                                                             sizeof(utf8buf), nullptr, nullptr);
+                                i += 5;
+                            }
+                        } else {
+                            outLen = WideCharToMultiByte(CP_UTF8, 0, &code, 1, utf8buf,
                                                          sizeof(utf8buf), nullptr, nullptr);
+                            i += 5;
+                        }
                         if (outLen > 0) {
                             out.append(utf8buf, outLen);
                         }
-                        i += 5;
                     }
                     break;
                 }
@@ -7571,12 +7689,35 @@ std::wstring JsonStringUnescape(const std::string& raw) {
 // Finds "fieldName":"....." in a JSON blob and returns the raw (still
 // escaped) contents between the quotes. Returns false if missing or null.
 bool ExtractJsonStringField(const std::string& json, const char* fieldKey, std::string* outRaw) {
-    const std::string key = std::string("\"") + fieldKey + "\":\"";
-    size_t pos = json.find(key);
+    const std::string needle = std::string("\"") + fieldKey + "\"";
+    size_t searchFrom = 0;
+    size_t pos = std::string::npos;
+    while ((searchFrom = json.find(needle, searchFrom)) != std::string::npos) {
+        size_t after = searchFrom + needle.size();
+        while (after < json.size() &&
+               (json[after] == ' ' || json[after] == '\t' ||
+                json[after] == '\r' || json[after] == '\n')) {
+            ++after;
+        }
+        if (after < json.size() && json[after] == ':') {
+            ++after;
+            while (after < json.size() &&
+                   (json[after] == ' ' || json[after] == '\t' ||
+                    json[after] == '\r' || json[after] == '\n')) {
+                ++after;
+            }
+            if (after < json.size() && json[after] == '"') {
+                pos = after + 1;
+                break;
+            }
+            searchFrom = after;
+            continue;
+        }
+        searchFrom = after;
+    }
     if (pos == std::string::npos) {
         return false;
     }
-    pos += key.size();
 
     std::string result;
     bool escaped = false;
@@ -8531,14 +8672,65 @@ int LyricsTextMatch(const std::wstring& a, const std::wstring& b) {
 }
 
 bool ExtractJsonNumberField(const std::string& json, const char* key, double* out) {
-    const std::string k = std::string("\"") + key + "\":";
-    size_t pos = json.find(k);
-    if (pos == std::string::npos) return false;
-    pos += k.size();
-    while (pos < json.size() && json[pos] == ' ') ++pos;
-    if (pos >= json.size() || (json[pos] != '-' && (json[pos] < '0' || json[pos] > '9'))) return false;
-    *out = strtod(json.c_str() + pos, nullptr);
-    return true;
+    const std::string needle = std::string("\"") + key + "\"";
+    size_t searchFrom = 0;
+    while ((searchFrom = json.find(needle, searchFrom)) != std::string::npos) {
+        size_t pos = searchFrom + needle.size();
+        while (pos < json.size() &&
+               (json[pos] == ' ' || json[pos] == '\t' ||
+                json[pos] == '\r' || json[pos] == '\n')) {
+            ++pos;
+        }
+        if (pos < json.size() && json[pos] == ':') {
+            ++pos;
+            while (pos < json.size() &&
+                   (json[pos] == ' ' || json[pos] == '\t' ||
+                    json[pos] == '\r' || json[pos] == '\n')) {
+                ++pos;
+            }
+            if (pos >= json.size() || (json[pos] != '-' && (json[pos] < '0' || json[pos] > '9'))) {
+                searchFrom = pos;
+                continue;
+            }
+            *out = strtod(json.c_str() + pos, nullptr);
+            return true;
+        }
+        searchFrom = pos;
+    }
+    return false;
+}
+
+bool ExtractJsonBoolField(const std::string& json, const char* key, bool* out) {
+    const std::string needle = std::string("\"") + key + "\"";
+    size_t searchFrom = 0;
+    while ((searchFrom = json.find(needle, searchFrom)) != std::string::npos) {
+        size_t pos = searchFrom + needle.size();
+        while (pos < json.size() &&
+               (json[pos] == ' ' || json[pos] == '\t' ||
+                json[pos] == '\r' || json[pos] == '\n')) {
+            ++pos;
+        }
+        if (pos < json.size() && json[pos] == ':') {
+            ++pos;
+            while (pos < json.size() &&
+                   (json[pos] == ' ' || json[pos] == '\t' ||
+                    json[pos] == '\r' || json[pos] == '\n')) {
+                ++pos;
+            }
+            if (json.compare(pos, 4, "true") == 0) {
+                *out = true;
+                return true;
+            }
+            if (json.compare(pos, 5, "false") == 0) {
+                *out = false;
+                return true;
+            }
+            searchFrom = pos;
+            continue;
+        }
+        searchFrom = pos;
+    }
+    return false;
 }
 
 struct LyricsPick {
@@ -10221,6 +10413,162 @@ void CaptureClipboard(HWND hwnd) {
     }
 }
 
+bool HandleExternalAchievementPayload(const std::string& json) {
+    if (json.empty()) {
+        return false;
+    }
+
+    const Settings settings = GetSettingsCopy();
+    if (!settings.achievementAlertsEnabled) {
+        return false;
+    }
+
+    std::string typeRaw;
+    if (ExtractJsonStringField(json, "type", &typeRaw)) {
+        const std::wstring type = JsonStringUnescape(typeRaw);
+        if (!EqualsNoCase(type, L"achievement")) {
+            return false;
+        }
+    }
+
+    auto trimCap = [](std::wstring& s, size_t maxLen) {
+        std::replace(s.begin(), s.end(), L'\r', L' ');
+        std::replace(s.begin(), s.end(), L'\n', L' ');
+        if (s.size() > maxLen) {
+            s.resize(maxLen);
+            s += L"...";
+        }
+    };
+
+    AchievementSnapshot item;
+    std::string raw;
+    if (ExtractJsonStringField(json, "source", &raw)) item.source = JsonStringUnescape(raw);
+    if (ExtractJsonStringField(json, "appId", &raw)) item.appId = JsonStringUnescape(raw);
+    if (ExtractJsonStringField(json, "game", &raw)) item.game = JsonStringUnescape(raw);
+    if (ExtractJsonStringField(json, "achievementId", &raw)) item.achievementId = JsonStringUnescape(raw);
+    if (ExtractJsonStringField(json, "title", &raw)) item.title = JsonStringUnescape(raw);
+    if (ExtractJsonStringField(json, "description", &raw)) item.description = JsonStringUnescape(raw);
+    if (ExtractJsonStringField(json, "iconPath", &raw)) item.iconPath = JsonStringUnescape(raw);
+
+    if (item.title.empty()) {
+        item.title = item.achievementId;
+    }
+    if (item.title.empty()) {
+        return false;
+    }
+
+    trimCap(item.game, 120);
+    trimCap(item.title, 160);
+    trimCap(item.description, 240);
+
+    bool unlocked = true;
+    if (ExtractJsonBoolField(json, "unlocked", &unlocked)) {
+        item.unlocked = unlocked;
+    }
+
+    double progress = item.unlocked ? 1.0 : 0.0;
+    if (ExtractJsonNumberField(json, "progress", &progress)) {
+        item.progress = std::max(0.0, progress);
+    }
+
+    double maxProgress = item.unlocked ? 1.0 : 0.0;
+    if (ExtractJsonNumberField(json, "maxProgress", &maxProgress)) {
+        item.maxProgress = std::max(0.0, maxProgress);
+    }
+
+    double unlockTime = 0.0;
+    if (ExtractJsonNumberField(json, "unlockTime", &unlockTime) && unlockTime > 0.0) {
+        item.unlockTime = static_cast<int64_t>(unlockTime);
+    }
+
+    if (!item.iconPath.empty()) {
+        item.icon = LoadImageFileToPixelsRef(item.iconPath);
+    }
+
+    item.durationSec = static_cast<double>(ClampInt(settings.achievementAlertDurationMs, 1500, 15000)) / 1000.0;
+    const double now = NowSeconds();
+
+    {
+        std::lock_guard lock(g_stateMutex);
+        auto sameEntry = [&](const AchievementSnapshot& other) {
+            return !item.achievementId.empty() &&
+                   other.achievementId == item.achievementId &&
+                   other.appId == item.appId;
+        };
+
+        if (g_state.achievement.active && sameEntry(g_state.achievement)) {
+            if (!item.icon && g_state.achievement.icon) {
+                item.icon = g_state.achievement.icon;
+            }
+            item.active = true;
+            item.startedAt = now;
+            item.expiresAt = now + item.durationSec;
+            g_state.achievement = std::move(item);
+        } else if (!g_state.achievement.active) {
+            item.active = true;
+            item.startedAt = now;
+            item.expiresAt = now + item.durationSec;
+            g_state.achievement = std::move(item);
+        } else {
+            bool updatedQueued = false;
+            for (AchievementSnapshot& queued : g_achievementQueue) {
+                if (sameEntry(queued)) {
+                    if (!item.icon && queued.icon) {
+                        item.icon = queued.icon;
+                    }
+                    queued = std::move(item);
+                    updatedQueued = true;
+                    break;
+                }
+            }
+            if (!updatedQueued) {
+                if (g_achievementQueue.size() >= kMaxAchievementQueue) {
+                    g_achievementQueue.pop_front();
+                }
+                g_achievementQueue.push_back(std::move(item));
+            }
+        }
+    }
+
+    g_layoutDirty = true;
+    TriggerNudge();
+    return true;
+}
+
+bool AdvanceAchievementAfterDismissOrExpiry(double now, bool alertsEnabled) {
+    std::optional<AchievementSnapshot> nextAch;
+    {
+        std::lock_guard lock(g_stateMutex);
+        g_state.achievement.active = false;
+        g_state.achievement.expiresAt = 0.0;
+        g_state.achievement.icon = PixelsRef();
+        if (alertsEnabled && !g_achievementQueue.empty()) {
+            nextAch = std::move(g_achievementQueue.front());
+            g_achievementQueue.pop_front();
+        }
+    }
+    if (!nextAch) {
+        return false;
+    }
+
+    if (!nextAch->iconPath.empty() && !nextAch->icon) {
+        nextAch->icon = LoadImageFileToPixelsRef(nextAch->iconPath);
+    }
+
+    {
+        std::lock_guard lock(g_stateMutex);
+        nextAch->active = true;
+        nextAch->startedAt = now;
+        nextAch->expiresAt = now + nextAch->durationSec;
+        if (!g_state.achievement.active) {
+            g_state.achievement = std::move(*nextAch);
+        } else {
+            g_achievementQueue.push_front(std::move(*nextAch));
+        }
+    }
+    return true;
+}
+
 // ── Discord Integration (Tier 1 OS APIs, Tier 2 IPC, Tier 3 Sunbird Bridge) ─
 namespace DiscordModule {
 
@@ -10272,23 +10620,6 @@ std::string JsonEscapeUtf8(const std::string& s) {
         }
     }
     return out;
-}
-
-bool ExtractJsonBoolField(const std::string& json, const char* key, bool* out) {
-    const std::string needle = std::string("\"") + key + "\":";
-    size_t pos = json.find(needle);
-    if (pos == std::string::npos) return false;
-    pos += needle.size();
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t')) ++pos;
-    if (json.compare(pos, 4, "true") == 0) {
-        *out = true;
-        return true;
-    }
-    if (json.compare(pos, 5, "false") == 0) {
-        *out = false;
-        return true;
-    }
-    return false;
 }
 
 bool IsDiscordProcessImage(const std::wstring& exePath, bool* outIsPhoenix = nullptr) {
@@ -10887,6 +11218,10 @@ void HandleBridgePayload(const std::string& json) {
     std::string typeRaw;
     if (!ExtractJsonStringField(json, "type", &typeRaw)) return;
     const std::wstring type = JsonStringUnescape(typeRaw);
+    if (EqualsNoCase(type, L"achievement")) {
+        HandleExternalAchievementPayload(json);
+        return;
+    }
     const Settings settings = GetSettingsCopy();
     bool nudgeCall = false;
 
@@ -14243,12 +14578,15 @@ class Renderer {
         marqueeNotificationCache_.layout.Reset();
         marqueeDiscordCache_.layout.Reset();
         marqueeSourceCache_.layout.Reset();
+        marqueeAchievementTitleCache_.layout.Reset();
+        marqueeAchievementDescCache_.layout.Reset();
         karaokeCache_.layout.Reset();
         karaokeCache_.valid = false;
         tabLayer_.Reset();
 
         artBitmap_.Reset();
         notificationIconBitmap_.Reset();
+        achievementIconBitmap_.Reset();
         mediaSourceIconBitmap_.Reset();
         clipboardIconBitmap_.Reset();
         clipboardImageBitmap_.Reset();
@@ -14259,6 +14597,7 @@ class Renderer {
         }
         artGeneration_ = 0;
         notificationIconGeneration_ = 0;
+        achievementIconGeneration_ = 0;
         mediaSourceIconGeneration_ = 0;
         clipboardIconGeneration_ = 0;
         clipboardImageGeneration_ = 0;
@@ -14722,6 +15061,8 @@ class Renderer {
             marqueeAlbumCache_.layout.Reset();
             marqueeClipboardCache_.layout.Reset();
             marqueeNotificationCache_.layout.Reset();
+            marqueeAchievementTitleCache_.layout.Reset();
+            marqueeAchievementDescCache_.layout.Reset();
             weatherDescFormat_.Reset();
             weatherDescFormatSize_ = -1.0f;
         }
@@ -15580,6 +15921,9 @@ class Renderer {
                 break;
             case IslandKind::DiscordCall:
                 DrawDiscordCall(state, unscaledRect, now);
+                break;
+            case IslandKind::Achievement:
+                DrawAchievement(state, unscaledRect, now);
                 break;
             case IslandKind::Idle:
             default:
@@ -22128,6 +22472,166 @@ class Renderer {
         mutedBrush_->SetOpacity(0.50f);
     }
 
+    void DrawAchievement(const SharedState& state, D2D1_RECT_F rect, double now) {
+        const float w = rect.right - rect.left;
+        const float h = rect.bottom - rect.top;
+        if (h < 48.0f || w < 150.0f) return;
+
+        const bool unlocked = state.achievement.unlocked;
+        const double ttl = std::max(1.5, state.achievement.durationSec);
+        const float remaining = Clamp(static_cast<float>(state.achievement.expiresAt - now),
+                                      0.0f, static_cast<float>(ttl));
+        const float countdownProgress = remaining / static_cast<float>(ttl);
+
+        const float cy = (rect.top + rect.bottom) * 0.5f;
+        const float badgeSz = std::min(54.0f, h - 16.0f);
+        const D2D1_RECT_F badge = D2D1::RectF(
+            rect.left + 12.0f, cy - badgeSz * 0.5f,
+            rect.left + 12.0f + badgeSz, cy + badgeSz * 0.5f);
+        const float br = badgeSz * 0.30f;
+
+        const D2D1_COLOR_F gold = D2D1::ColorF(0.961f, 0.725f, 0.259f, 1.0f);
+        const D2D1_COLOR_F accent = unlocked ? gold : currentAccent_;
+
+        if (ID2D1SolidColorBrush* plate = AcquireBrush(
+                WithAlpha(accent, (unlocked ? 0.18f : 0.14f) * settingsOpacity_))) {
+            target_->FillRoundedRectangle(D2D1::RoundedRect(badge, br, br), plate);
+        }
+        if (ID2D1SolidColorBrush* ring = AcquireBrush(
+                WithAlpha(accent, (unlocked ? 0.85f : 0.65f) * settingsOpacity_))) {
+            target_->DrawRoundedRectangle(D2D1::RoundedRect(badge, br, br), ring, 1.25f);
+        }
+
+        if (state.achievement.icon) {
+            DrawRoundedBitmapPixels(*state.achievement.icon, badge, br,
+                                    achievementIconBitmap_, achievementIconGeneration_, 1.0f);
+        } else if (ID2D1SolidColorBrush* trophy = AcquireBrush(WithAlpha(accent, 0.96f * settingsOpacity_))) {
+            const float bx = (badge.left + badge.right) * 0.5f;
+            const float by = (badge.top + badge.bottom) * 0.5f;
+            const float u = badgeSz * 0.22f;
+            // Trophy cup body
+            target_->FillRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(bx - u * 0.85f, by - u * 0.95f,
+                                              bx + u * 0.85f, by + u * 0.25f),
+                                  u * 0.35f, u * 0.45f),
+                trophy);
+            // Side handles
+            target_->DrawEllipse(
+                D2D1::Ellipse(D2D1::Point2F(bx - u * 0.95f, by - u * 0.45f), u * 0.32f, u * 0.40f),
+                trophy, 1.5f);
+            target_->DrawEllipse(
+                D2D1::Ellipse(D2D1::Point2F(bx + u * 0.95f, by - u * 0.45f), u * 0.32f, u * 0.40f),
+                trophy, 1.5f);
+            // Stem + pedestal
+            target_->DrawLine(D2D1::Point2F(bx, by + u * 0.22f),
+                              D2D1::Point2F(bx, by + u * 0.72f), trophy, 2.0f);
+            target_->FillRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(bx - u * 0.65f, by + u * 0.70f,
+                                              bx + u * 0.65f, by + u * 0.98f),
+                                  1.5f, 1.5f),
+                trophy);
+        }
+
+        const float tx = badge.right + 12.0f;
+        const float textRight = rect.right - 14.0f;
+        if (textRight <= tx + 24.0f) return;
+
+        // Top tag: "Achievement Unlocked · <Game>"
+        std::wstring header = Loc(unlocked ? L"Achievement Unlocked" : L"Achievement Progress");
+        if (!state.achievement.game.empty()) {
+            header += L" \x00B7 " + state.achievement.game;
+        }
+        if (smallTextFormat_) {
+            if (ID2D1SolidColorBrush* hdrBrush = AcquireBrush(WithAlpha(accent, 0.95f * settingsOpacity_))) {
+                target_->DrawTextW(header.c_str(), static_cast<UINT32>(header.size()),
+                                   smallTextFormat_.Get(),
+                                   D2D1::RectF(tx, rect.top + 8.0f, textRight, rect.top + 22.0f),
+                                   hdrBrush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            }
+        }
+
+        // Bold achievement title
+        const std::wstring title = state.achievement.title.empty()
+            ? std::wstring(Loc(L"Achievement Unlocked"))
+            : state.achievement.title;
+        textBrush_->SetOpacity(0.96f);
+        DrawMarqueeText(title, D2D1::RectF(tx, rect.top + 22.0f, textRight, rect.top + 40.0f),
+                        boldTextFormat_ ? boldTextFormat_.Get() : textFormat_.Get(),
+                        textBrush_.Get(), now, 28.0f, marqueeAchievementTitleCache_);
+        textBrush_->SetOpacity(0.90f);
+
+        const bool showProgressBar = !unlocked && state.achievement.maxProgress > 0.0;
+        if (showProgressBar) {
+            if (!state.achievement.description.empty() && smallTextFormat_) {
+                mutedBrush_->SetOpacity(0.76f);
+                DrawMarqueeText(state.achievement.description,
+                                D2D1::RectF(tx, rect.top + 40.0f, textRight, rect.top + 54.0f),
+                                smallTextFormat_.Get(), mutedBrush_.Get(), now, 26.0f,
+                                marqueeAchievementDescCache_);
+            }
+
+            wchar_t progText[48] = {};
+            const double curP = state.achievement.progress;
+            const double maxP = state.achievement.maxProgress;
+            if (std::floor(curP) == curP && std::floor(maxP) == maxP) {
+                swprintf_s(progText, L"%lld / %lld",
+                           static_cast<long long>(curP), static_cast<long long>(maxP));
+            } else {
+                swprintf_s(progText, L"%.1f / %.1f", curP, maxP);
+            }
+
+            const float labelReserve = 62.0f;
+            const float barRight = std::max(tx + 24.0f, textRight - labelReserve);
+            const float barY = rect.bottom - 10.0f;
+            const D2D1_RECT_F track = D2D1::RectF(tx, barY - 2.0f, barRight, barY + 2.0f);
+            if (ID2D1SolidColorBrush* trackB = AcquireBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.12f * settingsOpacity_))) {
+                target_->FillRoundedRectangle(D2D1::RoundedRect(track, 2.0f, 2.0f), trackB);
+            }
+            const float frac = Clamp(static_cast<float>(curP / maxP), 0.0f, 1.0f);
+            if (frac > 0.0f) {
+                if (ID2D1SolidColorBrush* fillB = AcquireBrush(WithAlpha(accent, 0.92f * settingsOpacity_))) {
+                    const D2D1_RECT_F fill = D2D1::RectF(
+                        track.left, track.top,
+                        track.left + (track.right - track.left) * frac,
+                        track.bottom);
+                    target_->FillRoundedRectangle(D2D1::RoundedRect(fill, 2.0f, 2.0f), fillB);
+                }
+            }
+            if (smallTextFormat_) {
+                smallTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+                mutedBrush_->SetOpacity(0.85f);
+                target_->DrawTextW(progText, static_cast<UINT32>(wcslen(progText)),
+                                   smallTextFormat_.Get(),
+                                   D2D1::RectF(barRight + 4.0f, rect.bottom - 18.0f, textRight, rect.bottom - 3.0f),
+                                   mutedBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                smallTextFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            }
+        } else {
+            if (!state.achievement.description.empty() && smallTextFormat_) {
+                mutedBrush_->SetOpacity(0.76f);
+                DrawMarqueeText(state.achievement.description,
+                                D2D1::RectF(tx, rect.top + 42.0f, textRight, rect.top + 58.0f),
+                                smallTextFormat_.Get(), mutedBrush_.Get(), now, 26.0f,
+                                marqueeAchievementDescCache_);
+            }
+            if (g_settings.statusCountdownProgress) {
+                const float bh = 2.5f;
+                const D2D1_RECT_F bTrack = D2D1::RectF(tx, rect.bottom - 6.0f - bh, textRight, rect.bottom - 6.0f);
+                if (ID2D1SolidColorBrush* bgB = AcquireBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.08f * settingsOpacity_))) {
+                    target_->FillRoundedRectangle(D2D1::RoundedRect(bTrack, 1.25f, 1.25f), bgB);
+                }
+                if (ID2D1SolidColorBrush* fgB = AcquireBrush(WithAlpha(accent, 0.92f * settingsOpacity_))) {
+                    const D2D1_RECT_F bFill = D2D1::RectF(
+                        bTrack.left, bTrack.top,
+                        bTrack.left + (bTrack.right - bTrack.left) * Clamp(countdownProgress, 0.0f, 1.0f),
+                        bTrack.bottom);
+                    target_->FillRoundedRectangle(D2D1::RoundedRect(bFill, 1.25f, 1.25f), fgB);
+                }
+            }
+        }
+        mutedBrush_->SetOpacity(0.50f);
+    }
+
     void DrawVolume(const SharedState& state, D2D1_RECT_F rect) {
         if (rect.bottom - rect.top < 24.0f || rect.right - rect.left < 140.0f) return;
         const bool muted = state.volume.muted || state.volume.percent == 0;
@@ -23363,8 +23867,11 @@ class Renderer {
     MarqueeLayoutCache marqueeClipboardCache_;
     MarqueeLayoutCache marqueeNotificationCache_;
     MarqueeLayoutCache marqueeDiscordCache_;
+    MarqueeLayoutCache marqueeAchievementTitleCache_;
+    MarqueeLayoutCache marqueeAchievementDescCache_;
     ComPtr<ID2D1Bitmap> artBitmap_;
     ComPtr<ID2D1Bitmap> notificationIconBitmap_;
+    ComPtr<ID2D1Bitmap> achievementIconBitmap_;
     ComPtr<ID2D1Bitmap> mediaSourceIconBitmap_;
     ComPtr<ID2D1Bitmap> clipboardIconBitmap_;
     ComPtr<ID2D1Bitmap> clipboardImageBitmap_;
@@ -23378,6 +23885,7 @@ class Renderer {
     ComPtr<IDWriteTextFormat> weatherDescFormat_;
     float weatherDescFormatSize_ = -1.0f;
     uint64_t notificationIconGeneration_ = 0;
+    uint64_t achievementIconGeneration_ = 0;
     uint64_t mediaSourceIconGeneration_ = 0;
     uint64_t clipboardIconGeneration_ = 0;
     uint64_t clipboardImageGeneration_ = 0;
@@ -23631,6 +24139,10 @@ Activity ActivityForKind(IslandKind kind, const Settings& settings, const Shared
             activity.width = DiscordLayout::kCallPillW;
             activity.height = DiscordLayout::kCallPillH;
             break;
+        case IslandKind::Achievement:
+            activity.width = 380.0f;
+            activity.height = 72.0f;
+            break;
         case IslandKind::Idle:
         default:
             if (settings.autoHideIdleSeconds == -1 && !state.system.micActive && !state.system.cameraActive) {
@@ -23665,6 +24177,11 @@ std::vector<IslandKind> ChooseActivities(const SharedState& state, const Setting
         settings.discordTier3IncomingCalls && state.discord.incomingCall &&
         now < state.discord.callExpiresAt) {
         activities.push_back(IslandKind::DiscordCall);
+    }
+
+    if (settings.achievementAlertsEnabled && state.achievement.active &&
+        now < state.achievement.expiresAt) {
+        activities.push_back(IslandKind::Achievement);
     }
 
     if (state.clipboard.active && now < state.clipboard.expiresAt) {
@@ -24807,6 +25324,20 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             }
             return 0;
 
+        case WM_COPYDATA: {
+            const auto* cds = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
+            if (!cds || cds->dwData != kLiveAlertsCopyDataMagic || !cds->lpData ||
+                cds->cbData == 0 || cds->cbData > 65536) {
+                return FALSE;
+            }
+            std::string payload(reinterpret_cast<const char*>(cds->lpData),
+                                static_cast<size_t>(cds->cbData));
+            while (!payload.empty() && payload.back() == '\0') {
+                payload.pop_back();
+            }
+            return HandleExternalAchievementPayload(payload) ? TRUE : FALSE;
+        }
+
 
 
         case WM_NCHITTEST: {
@@ -25341,10 +25872,19 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     return 0;
                 }
 
-                // Clicking an active transient notification or clipboard card immediately dismisses it cleanly.
+                // Clicking an active transient notification, achievement, or clipboard card immediately dismisses it cleanly.
                 // In a split layout (kinds.size() > 1), don't dismiss if clicking on the secondary pill on the right.
                 if (!kinds.empty() && !onSecondarySplit &&
-                    (kinds[0] == IslandKind::Notification || kinds[0] == IslandKind::Clipboard)) {
+                    (kinds[0] == IslandKind::Notification ||
+                     kinds[0] == IslandKind::Clipboard ||
+                     kinds[0] == IslandKind::Achievement)) {
+                    if (kinds[0] == IslandKind::Achievement) {
+                        AdvanceAchievementAfterDismissOrExpiry(NowSeconds(), upSettings.achievementAlertsEnabled);
+                        g_clickExpanded = false;
+                        g_layoutDirty = true;
+                        TriggerNudge();
+                        return 0;
+                    }
                     bool focusDiscordFromNotif = false;
                     {
                         std::lock_guard lock(g_stateMutex);
@@ -25861,6 +26401,10 @@ DWORD WINAPI RenderThreadProc(void*) {
                 g_state.clipboard.appIcon = PixelsRef();
                 g_state.clipboard.imagePreview = PixelsRef();
                 g_state.notification.icon = PixelsRef();
+                g_state.achievement.icon = PixelsRef();
+                for (AchievementSnapshot& queued : g_achievementQueue) {
+                    queued.icon = PixelsRef();
+                }
             }
             SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1),
                                      static_cast<SIZE_T>(-1));
@@ -26017,6 +26561,8 @@ DWORD WINAPI RenderThreadProc(void*) {
         }
 
         bool timerJustCompleted = false;
+        bool achievementExpired = false;
+        bool achievementJustAdvanced = false;
         SharedState snapshot;
         {
             std::lock_guard lock(g_stateMutex);
@@ -26040,6 +26586,12 @@ DWORD WINAPI RenderThreadProc(void*) {
                 g_state.notification.active = false;
                 snapshot.notification.active = false;
             }
+            if (g_state.achievement.active && now >= g_state.achievement.expiresAt) {
+                g_state.achievement.active = false;
+                g_state.achievement.icon = PixelsRef();
+                snapshot.achievement = g_state.achievement;
+                achievementExpired = true;
+            }
             if (g_state.volume.active && now >= g_state.volume.expiresAt) {
                 g_state.volume.active = false;
                 snapshot.volume.active = false;
@@ -26061,8 +26613,14 @@ DWORD WINAPI RenderThreadProc(void*) {
                 snapshot.device.active = false;
             }
         }
-            if (timerJustCompleted) {
-                TriggerNudge();
+        if (achievementExpired &&
+            AdvanceAchievementAfterDismissOrExpiry(now, g_settings.achievementAlertsEnabled)) {
+            std::lock_guard lock(g_stateMutex);
+            snapshot.achievement = g_state.achievement;
+            achievementJustAdvanced = true;
+        }
+        if (timerJustCompleted || achievementJustAdvanced) {
+            TriggerNudge();
         }
 
         // Quick Lookup: hand keyboard focus back once the panel has timed out or the
@@ -26150,6 +26708,7 @@ DWORD WINAPI RenderThreadProc(void*) {
 
         bool isTransientAlert = (primary.kind == IslandKind::Clipboard ||
                                  primary.kind == IslandKind::Notification ||
+                                 primary.kind == IslandKind::Achievement ||
                                  primary.kind == IslandKind::Volume ||
                                  primary.kind == IslandKind::Brightness ||
                                  primary.kind == IslandKind::BatteryLow ||
@@ -26552,7 +27111,8 @@ DWORD WINAPI RenderThreadProc(void*) {
         // is switched on, since that bar is the one thing on them that moves.
         const auto isTransientPill = [](IslandKind kind) {
             return kind == IslandKind::BatteryLow || kind == IslandKind::Clipboard ||
-                   kind == IslandKind::Notification || kind == IslandKind::DiscordCall;
+                   kind == IslandKind::Notification || kind == IslandKind::DiscordCall ||
+                   kind == IslandKind::Achievement;
         };
         const auto hasCountdownBar = [](IslandKind kind) {
             return kind == IslandKind::Device || kind == IslandKind::Bluetooth ||
@@ -26628,6 +27188,10 @@ DWORD WINAPI RenderThreadProc(void*) {
         static uint64_t prevArtGen = 0;
         static uint64_t prevSrcIconGen = 0;
         static uint64_t prevNotifIconGen = 0;
+        static uint64_t prevAchIconGen = 0;
+        static std::wstring prevAchId;
+        static double prevAchProgress = -1.0;
+        static bool prevAchUnlocked = false;
         static uint64_t prevClipIconGen = 0;
         static int prevCpu = -1;
         static int prevRam = -1;
@@ -26705,6 +27269,10 @@ DWORD WINAPI RenderThreadProc(void*) {
             // last playing frame stayed up until some unrelated repaint came along.
             snapshot.media.playing != prevPlaying ||
             snapshot.notification.icon->generation != prevNotifIconGen ||
+            snapshot.achievement.icon->generation != prevAchIconGen ||
+            snapshot.achievement.achievementId != prevAchId ||
+            snapshot.achievement.progress != prevAchProgress ||
+            snapshot.achievement.unlocked != prevAchUnlocked ||
             snapshot.clipboard.appIcon->generation != prevClipIconGen ||
             systemMetricsChanged ||
             discordChanged ||
@@ -26720,6 +27288,10 @@ DWORD WINAPI RenderThreadProc(void*) {
             prevMediaTitle = snapshot.media.title;
             prevPlaying = snapshot.media.playing;
             prevNotifIconGen = snapshot.notification.icon->generation;
+            prevAchIconGen = snapshot.achievement.icon->generation;
+            prevAchId = snapshot.achievement.achievementId;
+            prevAchProgress = snapshot.achievement.progress;
+            prevAchUnlocked = snapshot.achievement.unlocked;
             prevClipIconGen = snapshot.clipboard.appIcon->generation;
             prevCpu = snapshot.system.cpuPercent;
             prevRam = snapshot.system.memoryPercent;

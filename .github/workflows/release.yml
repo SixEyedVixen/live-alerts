@@ -1,0 +1,71 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  validate:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Windhawk mod metadata & source sanity
+        shell: pwsh
+        run: |
+          $modPath = "live-alerts.wh.cpp"
+          if (-not (Test-Path $modPath)) { throw "Missing $modPath" }
+          $content = Get-Content -Raw -Encoding UTF8 $modPath
+          foreach ($marker in @("// ==WindhawkMod==", "// ==/WindhawkMod==", "// ==WindhawkModReadme==", "// ==/WindhawkModReadme==", "// ==WindhawkModSettings==", "// ==/WindhawkModSettings==")) {
+              if (-not $content.Contains($marker)) {
+                  throw "Missing required Windhawk marker: $marker"
+              }
+          }
+          if (-not $content.Contains("0x4C414556")) {
+              throw "Missing WM_COPYDATA achievement magic constant 0x4C414556"
+          }
+          if (-not $content.Contains("AchievementAlertsEnabled")) {
+              throw "Missing AchievementAlertsEnabled setting"
+          }
+          Write-Host "Windhawk mod metadata and achievement alert symbols verified."
+
+      - name: Package Sunbird bridge artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item "live-alerts.wh.cpp" "dist/live-alerts.wh.cpp"
+          Compress-Archive -Path "sunbird-live-alerts-bridge/*" -DestinationPath "dist/sunbird-live-alerts-bridge.zip" -Force
+          Get-ChildItem dist
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-alerts-dist
+          path: dist/*
+
+  release:
+    needs: validate
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: live-alerts-dist
+          path: dist
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/live-alerts.wh.cpp
+            dist/sunbird-live-alerts-bridge.zip
