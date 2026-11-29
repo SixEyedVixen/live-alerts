@@ -26,9 +26,9 @@ A deeply customizable Direct2D desktop overlay and HUD for Windows featuring **T
 ## Highlights & Deep Customization
 
 ### 1. True Deep Sleep & Hotkey-Only Mode (`Behavior`)
-- **`StartHidden: true`** — Starts completely hidden until summoned via hotkey (default **Alt+Shift+I**).
+- **`StartHidden: true`** — Starts completely hidden until summoned via hotkey (default **Ctrl+Alt+D**).
 - **`DeepSleepWhenHidden: true`** — Drops Direct2D surfaces, GDI DIB buffers, marquee caches, and artwork caches, calls `SetProcessWorkingSetSize(-1, -1)`, and pauses background threads (Media, Lyrics, Weather, Notifications, Bluetooth, Audio/WASAPI, Discord RPC/Bridge, ETW FPS) with 0% periodic polling while hidden.
-- **`WakeOnEventsWhenHidden: false`** — Prevents background events from waking the overlay during manual hide (strict hotkey-only workflow).
+- **`WakeMode`** — Choose whether the hidden overlay wakes on alerts + hover (`all`), alerts/media only (`events`), or strictly hotkey-only (`hotkey`, zero background wakes).
 - **`DisableHooksWhenSleeping: true`** — Uninstalls global low-level mouse/keyboard hooks while asleep.
 
 ### 2. Real Foreground Game FPS via Windows ETW (`Modules`)
@@ -38,7 +38,7 @@ A deeply customizable Direct2D desktop overlay and HUD for Windows featuring **T
   ```powershell
   net localgroup "Performance Log Users" "%USERNAME%" /add
   ```
-  (Sign out and back in after adding. Without ETW permission, `FPS (Admin)` is displayed unless **`GameFpsFallbackToRender: true`** is enabled.)
+  (Sign out and back in after adding. Without ETW permission, `FPS (Admin)` is displayed instead of faking a frame rate.)
 
 ### 3. Discord Phoenix (Sunbird) & Desktop (`Discord`)
 Every sub-feature is independently toggleable in Mod Settings:

@@ -48,362 +48,286 @@ A deeply customizable, native Direct2D desktop overlay and HUD for Windows, buil
 
 // ==WindhawkModSettings==
 /*
-- Appearance:
-  - Position: top-center
-    $name: Position
-    $description: Where the island should appear on your screen.
-    $options:
-      - top-center: Top Center
-      - top-left: Top Left
-      - top-right: Top Right
-      - bottom-center: Bottom Center
-      - bottom-left: Bottom Left
-      - bottom-right: Bottom Right
-  - TargetMonitor: primary
-    $name: Target Monitor
-    $description: Select the screen to display the island. If a display isn't found, it safely falls back to the Primary Monitor.(Extra Displays are given even if they don't exist because windhawk settings are static)
-    $options:
-      - 'primary': Primary Monitor
-      - '1': Display 1
-      - '2': Display 2
-      - '3': Display 3
-      - '4': Display 4
-      - '5': Display 5
-      - 'follow': Follow Mouse (Active Monitor)
-  - OffsetX: 0
-    $name: Offset X
-    $description: Adjust the horizontal position (in pixels). Positive values move it right, negative values move it left.
-  - OffsetY: 0
-    $name: Offset Y
-    $description: Adjust the vertical position (in pixels). Positive values move it down, negative values move it up. Applies to every state unless the separate expanded offset below is turned on, in which case this becomes the collapsed/idle offset.
-  - SeparateExpandedOffsetY: false
-    $name: Use a separate Offset Y when expanded
-    $description: Lets the island sit at one height while collapsed and a different one while expanded. Useful for tucking the idle pill up near the screen edge while keeping the expanded dashboard somewhere comfortable to interact with.
-  - OffsetYExpanded: 0
-    $name: Offset Y (expanded)
-    $description: Vertical position in pixels while the island is expanded. Only used when the separate expanded offset above is on. The island eases between this and Offset Y as it expands and collapses, so the two never snap.
-  - BorderMergedMode: false
-    $name: Border-Merged Mode
-    $description: Attach the island flush to the top edge of the monitor without a floating gap.
-  - ShapeStyle: default
-    $name: Island Shape Style
-    $description: Change the overall shape of the island (Pill, Windows 11, or macOS Notch).
-    $options:
-      - default: Default (Apple Pill)
-      - w11: Windows 11 (Rounded Box)
-      - notch: macOS Notch (Top Edge Flush)
-  - ProgressStyle: slim
-    $name: Progress bar style
-    $description: Look of the song progress bar in the expanded media player. Wavy and Squiggle animate while music is playing and flatten when paused.
-    $options:
-      - slim: Slim (classic bar)
-      - wavy: Wavy
-      - squiggle: Squiggle (slower, subtler wave)
-      - bar: Bar (thick bar with a line thumb)
-  - SpectrumStyle: bars
-    $name: Audio spectrum style
-    $description: Look of the live audio visualizer next to the album art (collapsed pill and expanded player). Pulse Orb, Plasma Thread and Peak Matrix use a real frequency analysis of the system audio, and each plays its own animation when the track changes.
-    $options:
-      - bars: Classic Bars
-      - led: Peak Matrix
-      - plasma: Plasma Thread
-      - orb: Pulse Orb
-  - SizeScale: '1.0'
-    $name: Size scale
-    $description: Makes the entire island and its contents larger or smaller.
-    $options:
-      - '0.8': 0.8x
-      - '1.0': 1.0x
-      - '1.2': 1.2x
-      - '1.5': 1.5x
-      - '1.8': 1.8x
-      - '2.0': 2.0x
-      - '2.5': 2.5x
-  - AutoDpiScale: true
-    $name: Auto DPI scaling
-    $description: Automatically scales the island to match your monitor's DPI. Recommended for 4K screens.
-  $name: Appearance & Position
 - Behavior:
-  - AlwaysOnTop: true
-    $name: Always on top
-    $description: Keeps the island above all other windows. Turn this off if it blocks other apps.
-  - ExpandOnHover: true
-    $name: Expand on hover
-    $description: Expand the island automatically when hovered. If disabled, click to expand.
-  - AutoHideIdleSeconds: '0'
-    $name: Auto-hide island (all states)
-    $description: Hide the island (including idle, media, and other states) after this many seconds of inactivity. 0 to disable.
+  - StartHidden: false
+    $name: Start hidden (hotkey-only sleep)
+    $description: Start the overlay hidden and deep-sleeping on launch until you press the Hide/Show hotkey.
+  - DeepSleepWhenHidden: true
+    $name: Deep sleep when hidden
+    $description: Pause background polling threads (media, notifications, weather, lyrics, bluetooth, discord), release Direct2D backing buffers, stop ETW tracing, and trim RAM while hidden.
+  - WakeMode: all
+    $name: Wake behavior when hidden
+    $description: Controls what can wake an auto-hidden overlay. Hotkey Only keeps 0% background wake activity until you press the Hide/Show hotkey.
     $options:
-      - '-1': Hide instantly
-      - '0': Never hide (default)
+      - all: Wake on alerts, media & hover
+      - events: Wake on alerts & media only
+      - hotkey: Hotkey only (strict zero wake)
+  - DisableHooksWhenSleeping: true
+    $name: Disable input hooks while sleeping
+    $description: Unhook global keyboard (Caps Lock) and mouse wake hooks while deep-sleeping so zero desktop input hooks stay active.
+  - AutoHideIdleSeconds: '0'
+    $name: Auto-hide timer (all states)
+    $description: Hide the overlay after this many seconds of inactivity. Choose -1 to stay hidden unless triggered.
+    $options:
+      - '-1': Hide instantly when idle
+      - '0': Never auto-hide (default)
       - '5': Hide after 5 seconds
       - '10': Hide after 10 seconds
       - '30': Hide after 30 seconds
       - '60': Hide after 60 seconds
   - AutoHideFullscreen: true
-    $name: Hide on full screen
-    $description: Automatically hide the island when playing a video or app in full screen mode.
-  - UnhideOnHover: true
-    $name: Unhide on hover
-    $description: Allow the hidden island to reappear when you hover your mouse over it.
-  - StartHidden: false
-    $name: Start hidden (hotkey-only sleep)
-    $description: Start the island hidden and asleep on launch until you press the Hide/Show hotkey.
-  - DeepSleepWhenHidden: true
-    $name: Deep sleep when hidden
-    $description: Pause background polling threads (media, notifications, weather, lyrics, bluetooth, discord), release Direct2D backing buffers, stop ETW tracing, and trim RAM while hidden.
-  - WakeOnEventsWhenHidden: true
-    $name: Wake on events while hidden
-    $description: Allow incoming alerts, media changes, or mouse hover to wake an auto-hidden island. Turn off for strict hotkey-only mode (0 background wakes until you press the hotkey).
-  - DisableHooksWhenSleeping: true
-    $name: Disable input hooks while sleeping
-    $description: Unhook global keyboard (Caps Lock) and mouse wake hooks while deep-sleeping so zero system-wide input hooks stay active.
-  $name: Behavior & Visibility
-- Animations:
-  - TargetFPS: auto
-    $name: Refresh rate / FPS
-    $description: Set the animation frame rate. Choose Auto to dynamically match your active monitor's refresh rate (up to 360Hz/500Hz), or select a fixed FPS.
+    $name: Hide in full screen apps/games
+    $description: Automatically hide the overlay when a fullscreen window or game is active.
+  - AlwaysOnTop: true
+    $name: Always on top
+    $description: Keeps the overlay above other windows.
+  - ExpandOnHover: true
+    $name: Expand on hover
+    $description: Expand automatically when hovered. Turn off to require a click to expand.
+  $name: 1. Behavior & Deep Sleep
+- Shortcuts:
+  - HideShowHotkeyEnabled: true
+    $name: Enable Hide/Show hotkey
+    $description: Toggle overlay visibility instantly. Required to bring back a hidden or StartHidden overlay.
+  - HideShowModifiers: ctrl_alt
+    $name: Hide/Show modifiers
+    $description: Modifier keys combined with the key below.
     $options:
-      - auto: Auto (Match Monitor Refresh Rate)
-      - '60': 60 FPS (Eco / Standard)
-      - '90': 90 FPS
-      - '120': 120 FPS
-      - '144': 144 FPS
-      - '165': 165 FPS
-      - '240': 240 FPS
-      - '360': 360 FPS (Ultra Smooth)
-      - '500': 500 FPS (Maximum / Uncapped)
-  - AnimationStyle: default
-    $name: Animation bounciness / style
-    $description: Control the spring physics and feel of the animation.
+      - ctrl_alt: Ctrl + Alt
+      - ctrl_shift: Ctrl + Shift
+      - alt_shift: Alt + Shift
+      - win_alt: Win + Alt
+      - ctrl_alt_shift: Ctrl + Alt + Shift
+  - HideShowKey: "D"
+    $name: Hide/Show key
+    $description: Single A-Z or 0-9 key combined with the modifiers above (defaults to D if blank/invalid).
+  - LookupModifiers: ctrl_alt
+    $name: Quick Lookup modifiers
+    $description: Modifier keys combined with the Quick Lookup key below.
     $options:
-      - smooth: Smooth (No bounciness / Critically damped)
-      - default: Default (Balanced Apple-like spring)
-      - bouncy: Bouncy (Dynamic elastic spring)
-      - snappy: Snappy (High stiffness, quick settle)
-  - AnimationSpeed: normal
-    $name: Animation speed
-    $description: How fast the island expands and collapses.
-    $options:
-      - very-slow: Very Slow (0.5x)
-      - slow: Slow (0.75x)
-      - normal: Normal (1.0x)
-      - fast: Fast (1.35x)
-      - very-fast: Very Fast (1.65x)
-      - ultra-fast: Ultra Fast (2.0x)
-  - ExpandedMediaTransitions: false
-    $name: Expanded player transitions
-    $description: Animate the hover player when the song changes or you press a control - title, artist and album text, the cover flip, and the previous / next / play-pause buttons. Turn off to make them change instantly.
-  - PillCoverSpin: false
-    $name: Pill cover spin
-    $description: Spin the album cover in the collapsed pill when the song changes. Turn off to swap the cover instantly.
-  $name: Animations & Performance
-- Themes:
-  - ThemePreset: obsidian
-    $name: Theme preset
-    $description: Select a curated color theme, or choose Custom to use your own hex colors below.
-    $options:
-      - obsidian: Obsidian - true black (Default)
-      - graphite: Graphite - neutral Windows 11 dark
-      - slate: Slate - cool blue-grey
-      - nord: Nord - the Nord palette
-      - evergreen: Evergreen - deep green
-      - espresso: Espresso - warm brown
-      - plum: Plum - muted mauve
-      - porcelain: Porcelain - light theme
-      - custom: Custom Colors (Use Hex Below)
-  - PillOpacity: 96
-    $name: Pill transparency
-    $description: 35 to 100. Lower values make the island more see-through.
-  - TintIntensity: 72
-    $name: Background tint intensity
-    $description: 0 to 100. Controls how dark the background tint behind the island is.
-  - BackdropMaterial: none
-    $name: Backdrop material (real Windows blur)
-    $description: Paints genuine Windows blur or acrylic behind the island so your desktop and windows show through it, using the same effect the system uses for its own surfaces. Acrylic adds Windows' frosted grain and a tint of your background colour (see Acrylic tint strength). Requires Windows 10 1803 or newer, and Windows' Transparency effects must be turned ON (Settings > Personalization > Colors > Transparency effects, or on Windows 11 also Settings > Accessibility > Visual effects). If it is off, or Battery saver is on, you will only see a flat tint with no blur. When this is on, use Backdrop fill opacity below to control how much of the blur comes through.
-    $options:
-      - none: Off (solid background)
-      - blur: Blur
-      - acrylic: Acrylic (frosted)
-  - BackdropFillOpacity: 45
-    $name: Backdrop fill opacity
-    $description: 0 to 100. Only used when a Backdrop material is enabled. How opaque the island's own background stays on top of the blur - lower values let more of the blurred desktop through. Has no effect when the backdrop is Off.
-  - BackdropTint: 55
-    $name: Acrylic tint strength
-    $description: 0 to 100. How strongly your background colour tints the backdrop. Acrylic uses the full strength; Blur uses a lighter wash of the same colour so the desktop stays readable.
-  - MaterialDepth: true
-    $name: Depth shading
-    $description: Adds soft downward shading and the accent wash so the island has depth instead of looking like one flat fill. No edge highlights or rim lighting are involved. Turn off for a completely flat look.
-  - DropShadow: true
-    $name: Soft drop shadow
-    $description: Casts a soft shadow beneath the island to lift it off the desktop.
-  - AccentBloom: 100
-    $name: Accent bloom intensity
-    $description: 0 to 200. Strength of the soft accent-coloured wash bleeding in from the top of the island. Driven by album art when the accent mode is Auto. Set to 0 to remove it.
-  - TextScale: 100
-    $name: Text size
-    $description: 70 to 160. Scales all island text independently of the overall Size scale, so you can keep the island compact while making the clock and labels easier to read.
-  - AccentColorMode: auto
-    $name: Accent color mode
-    $description: How the glowing accent color is chosen. Auto extracts it from album art.
-    $options:
-      - auto: Auto, from album art
-      - system: System (Device Accent)
-      - custom: Custom hex
-  - CustomAccentHex: "#4cc9f0"
-    $name: Custom accent hex
-    $description: The hex color to use when the accent mode is set to Custom.
-  - CalendarAccent: red
-    $name: Calendar accent color
-    $description: Accent color for the calendar's month name and today's marker. Default uses the island's accent color mode; System always uses the Windows accent.
-    $options:
-      - red: Default (Island accent)
-      - system: System (Device Accent)
-  - ClockAccentGlow: true
-    $name: Show clock background circle/glow
-    $description: Display the soft accent circle/glow behind the time in the expanded clock view. Turn off for a clean, minimal clock without background glow.
-  - FontFamily: ""
-    $name: Font family
-    $description: Custom font family for island text (e.g. Segoe UI, Arial, Aptos, Consolas). Leave empty for system default.
-  - ContourBorderMode: default
-    $name: Contour border
-    $description: Choose the island's border style. Default uses the theme's matching border, Auto extracts the border color from album art, and Borderless removes all outer border outlines.
-    $options:
-      - default: Default
-      - auto: Auto (From album art)
-      - borderless: Borderless
-  - ContourBorderHex: "#1E1E22"
-    $name: Contour border hex color
-    $description: 'Hex color for the island contour stroke. Changing it from the default overrides the selected Theme preset; restore the default to go back to the preset.'
-  - PillBgColor: "#08080A"
-    $name: Pill background color
-    $description: 'Hex color for the island background. Accepts 3, 4, 6 or 8 hex digits, so use the 8-digit RRGGBBAA form for a translucent background (for example 0D0D0FB0) while keeping the text and icons opaque. Changing it from the default overrides the selected Theme preset; restore the default to go back to the preset.'
-  - TextPrimaryColor: "#FFFFFF"
-    $name: Primary text color
-    $description: 'Accessible hex color for titles and main text. Changing it from the default overrides the selected Theme preset; restore the default to go back to the preset.'
-  - TextSecondaryColor: "#9B9BA5"
-    $name: Secondary text color
-    $description: 'Accessible hex color for artist names and muted labels. Changing it from the default overrides the selected Theme preset; restore the default to go back to the preset.'
-  $name: Colors & Theming
-- Indicators:
-  - PrivacyDots: true
-    $name: Show privacy indicators (Mic & Camera)
-    $description: Master toggle to display the iOS-style privacy dots when microphone or camera is in use.
-  - PrivacyDotsMic: true
-    $name: Show microphone indicator (Orange dot)
-    $description: Show the orange dot when microphone is in use. Turn off if background apps (like Discord/OBS) keep it permanently active.
-  - PrivacyDotsMicHex: "#FF9500"
-    $name: Microphone dot color
-    $description: Custom hex color for microphone privacy indicator.
-  - PrivacyDotsCam: true
-    $name: Show camera indicator (Green dot)
-    $description: Show the green dot when webcam is in use.
-  - PrivacyDotsCamHex: "#34C759"
-    $name: Camera dot color
-    $description: Custom hex color for camera privacy indicator.
-  $name: Privacy Indicators
+      - ctrl_alt: Ctrl + Alt
+      - ctrl_shift: Ctrl + Shift
+      - alt_shift: Alt + Shift
+      - win_alt: Win + Alt
+      - ctrl_alt_shift: Ctrl + Alt + Shift
+  - LookupKey: "Space"
+    $name: Quick Lookup key
+    $description: 'Type Space, or a single A-Z or 0-9 key (defaults to Space if blank/invalid).'
+  $name: 2. Hotkeys & Shortcuts
+- Discord:
+  - Enabled: true
+    $name: Enable Discord module
+    $description: Master switch for Discord Phoenix (phoenix.exe) and Discord Desktop integration.
+  - DashboardTab: true
+    $name: Discord tab in expanded scroll loop
+    $description: Add an interactive Discord card to the mouse-wheel scroll loop.
+  - VoiceAudioDetect: true
+    $name: Tier 1 - Voice & mic audio detection
+    $description: Detect active audio/microphone sessions for phoenix.exe / Discord.exe using Windows Core Audio (0 idle polling).
+  - AppVolumeControl: true
+    $name: Tier 1 - Per-app Discord volume slider & mute
+    $description: Control Discord output volume independently from games and music right inside the Discord card.
+  - QuickKeybinds: true
+    $name: Tier 1 - 1-click Mute & Deafen buttons
+    $description: Show Mute and Deafen buttons on the Discord card using your global Discord shortcuts below.
+  - MuteKeybind: "ctrl+shift+m"
+    $name: Tier 1 - Toggle Mute shortcut
+    $description: 'Keybind sent when clicking Mute (e.g. ctrl+shift+m, alt+m, f9).'
+  - DeafenKeybind: "ctrl+shift+d"
+    $name: Tier 1 - Toggle Deafen shortcut
+    $description: 'Keybind sent when clicking Deafen (e.g. ctrl+shift+d, alt+d, f10).'
+  - WindowTitlePeek: true
+    $name: Tier 1 - Window title unread & channel peek
+    $description: Read unread ping count "(N)" and active channel/DM from the Discord/Phoenix window title.
+  - NotificationHighlight: true
+    $name: Tier 1 - Notification Blurple highlight & click-to-focus
+    $description: Highlight Discord/Phoenix toast alerts in Blurple (#5865F2) and focus Discord when clicked.
+  - WebhookUrl: ""
+    $name: Tier 1 - Webhook URL (enables 1-click Send to Discord)
+    $description: Paste a private channel webhook URL to show 1-click "Send to Discord" buttons on Clipboard alerts, Quick Lookup results, File Tray, and the Discord card. Leave blank to hide quick-send buttons.
+  - RichPresenceClientId: ""
+    $name: Tier 2 - Rich Presence Application Client ID (optional)
+    $description: Enter a Discord Developer Portal Client ID to enable SET_ACTIVITY Rich Presence over local pipe (\\.\pipe\discord-ipc-0..9). Leave blank to disable Rich Presence.
+  - RichPresenceMedia: true
+    $name: Tier 2 - Broadcast media playback
+    $description: Share active SMTC track/player via Rich Presence when Client ID is set.
+  - RichPresenceTimer: true
+    $name: Tier 2 - Broadcast Focus Timer
+    $description: Share active Focus/Break timer via Rich Presence when Client ID is set.
+  - Tier3BridgeEnabled: false
+    $name: Tier 3 - Enable Sunbird bridge (localhost WebSocket/HTTP)
+    $description: Listen on 127.0.0.1 for live voice channel, speaking rings, incoming calls, and unread DM updates from the Sunbird plugin (0% CPU when idle).
+  - Tier3BridgePort: 6469
+    $name: Tier 3 - Sunbird bridge port
+    $description: Localhost port (1024-65535) shared with the Sunbird bridge plugin.
+  - Tier3VoiceChannelCard: true
+    $name: Tier 3 - Live voice channel & speaking indicators
+    $description: Show connected voice channel, members, active speaker rings, and 2-way Mute/Deafen/Leave controls when bridged.
+  - Tier3IncomingCalls: true
+    $name: Tier 3 - Incoming call pill (Accept / Decline)
+    $description: Pop a live Discord Call alert pill with Accept and Decline buttons when a call arrives via Sunbird.
+  - Tier3UnreadMentions: true
+    $name: Tier 3 - Live unread DM / ping preview
+    $description: Show unread ping count and latest message preview on the Discord card.
+  $name: 3. Discord (Phoenix & Desktop)
 - Modules:
-  - Media: true
-    $name: Media module
-    $description: Shows album art, song info, and playback controls when music is playing.
-  - MediaAutoExpand: false
-    $name: Auto-expand on track change
-    $description: Automatically expand the island when a new song or video starts playing. If disabled, album art updates smoothly in the collapsed pill without unprompted expansion.
-  - MediaPillClock: false
-    $name: Show clock in the collapsed media pill
-    $description: While media is playing, the collapsed pill also shows the current time on the left, separated from the album cover by a thin divider. Hovering still opens the normal player. Uses the same 12h/24h and seconds options as the clock below. Off by default.
-  - Volume: true
-    $name: Volume slider flyout
-    $description: Shows a volume slider banner on the island when adjusting system volume. Disable if you prefer the default Windows volume flyout.
-  - Brightness: true
-    $name: Brightness slider flyout
-    $description: Shows a brightness slider banner on the island when you change the screen brightness. Works with a laptop's built-in display. Disable if you prefer the default Windows brightness flyout.
-  - CapsLock: true
-    $name: Caps Lock module
-    $description: Shows an indicator when Caps Lock or Num Lock state changes.
-  - Battery: true
-    $name: Battery module
-    $description: Shows an alert when your laptop battery is running low.
-  - BluetoothIndicator: true
-    $name: Bluetooth connect/disconnect indicator
-    $description: Shows a card with the device name, category icon, and battery level (if available) when a Bluetooth device connects or disconnects.
-  - BluetoothShowBattery: true
-    $name: Show Bluetooth battery level
-    $description: Reads battery level over BLE GATT when the device supports it. Not all classic Bluetooth devices report battery this way — when unavailable, only a Connected/Disconnected label is shown.
-  - Progress: true
-    $name: Progress module
-    $description: Shows a progress ring around the island for downloads or file copies.
-  - TimerModule: true
-    $name: Focus Timer module
-    $description: Enables a Pomodoro-style focus/break timer, startable from the island's right-click menu.
-  - Clipboard: true
-    $name: Clipboard module
-    $description: Shows a quick preview of the text or images you just copied.
-  - StatusCountdownProgress: false
-    $name: Status countdown progress bar
-    $description: Shows a subtle countdown progress bar at the bottom of temporary status alert cards (such as Clipboard, Notifications, and Device alerts). Disabled by default.
+  - RealGameFps: true
+    $name: Real game FPS (Windows ETW DXGI/D3D9)
+    $description: Measure actual foreground game FPS using Windows ETW Present events (no RTSS/Afterburner, zero idle cost — only traces while Game Overlay or Hardware Monitor is visible). Requires Admin or Performance Log Users membership.
+  - GameOverlay: false
+    $name: Enable game overlay strip
+    $description: Replaces the collapsed clock with a live telemetry strip (FPS, CPU, GPU, RAM, Disk).
+  - GameOverlayCompact: false
+    $name: Game overlay - compact size
+    $description: Narrow strip size designed to sit cleanly in compact/taskbar areas.
+  - ShowMetricText: false
+    $name: Game overlay - show metric labels
+    $description: Show text labels (like "CPU") inside the game overlay bars.
+  - GameOverlayShowFps: true
+    $name: Game overlay - show FPS
+    $description: Include the frame rate chip in the game overlay strip.
+  - GameOverlayShowCpu: true
+    $name: Game overlay - show CPU
+    $description: Include CPU utilization in the game overlay strip.
+  - GameOverlayShowGpu: true
+    $name: Game overlay - show GPU
+    $description: Include GPU utilization in the game overlay strip.
+  - GameOverlayShowRam: true
+    $name: Game overlay - show RAM
+    $description: Include memory usage in the game overlay strip.
+  - GameOverlayShowDisk: true
+    $name: Game overlay - show disk
+    $description: Include disk usage in the game overlay strip.
+  - HardwareMonitorModule: true
+    $name: Hardware Monitor tab in scroll loop
+    $description: Add live CPU, GPU, RAM, FPS, Disk, and Network stats card to the scroll loop.
+  - NotificationRespectDnD: true
+    $name: Suppress alerts during Windows Do Not Disturb
+    $description: Suppresses Live Alerts notification popups when Windows Do Not Disturb is active.
   - DoNotDisturbIndicator: true
     $name: Do Not Disturb status alert
-    $description: Shows a status alert card when Do Not Disturb is toggled in the Windows notification panel.
-  - NotificationRespectDnD: true
-    $name: Notifications respect Do Not Disturb
-    $description: Suppresses Live Alerts notification popups when Windows Do Not Disturb is active.
-  - HardwareMonitorModule: true
-    $name: Include Hardware Monitor in scroll loop
-    $description: Add CPU, GPU, RAM, FPS and Network stats card to mouse-wheel scroll loop.
-  - GameOverlay: false
-    $name: Enable game overlay mode
-    $description: Replaces the clock with live stats like FPS, CPU, and RAM usage.
-  - ShowMetricText: false
-    $name: Show labels in metric chips
-    $description: Adds text labels (like "CPU") inside the game overlay bars.
-  - Weather: true
-    $name: Weather module
-    $description: Shows the weather on the right side of the pill. Turn off to only show the clock.
-  - WeatherCity: ""
-    $name: Weather City (Optional)
-    $description: Enter your city (e.g. London). Leave blank to use auto IP geolocation.
-  - WeatherFahrenheit: false
-    $name: Use Fahrenheit
-    $description: Display weather temperature and wind speed in imperial units.
+    $description: Shows an alert card when Windows Do Not Disturb is toggled.
+  - Clipboard: true
+    $name: Clipboard preview alerts
+    $description: Shows a quick preview of text or images you just copied.
+  - StatusCountdownProgress: false
+    $name: Status countdown progress bar
+    $description: Shows a countdown bar at the bottom of temporary status alert pills.
+  - Volume: true
+    $name: Volume slider flyout
+    $description: Shows a volume slider pill when adjusting system volume.
+  - Brightness: true
+    $name: Brightness slider flyout
+    $description: Shows a brightness slider pill when adjusting display brightness.
+  - Battery: true
+    $name: Battery alerts
+    $description: Shows low-battery and charging status alerts.
+  - BluetoothIndicator: true
+    $name: Bluetooth connect/disconnect alerts
+    $description: Shows device name and icon when a Bluetooth device connects or disconnects.
+  - BluetoothShowBattery: true
+    $name: Show Bluetooth battery level
+    $description: Reads battery percentage over BLE GATT when supported by the device.
+  - Progress: true
+    $name: Progress ring (copies/downloads)
+    $description: Shows a progress ring around the pill during supported file operations.
+  - CapsLock: true
+    $name: Caps Lock / Num Lock alerts
+    $description: Shows an indicator when Caps Lock or Num Lock state changes.
+  - TimerModule: true
+    $name: Focus Timer module
+    $description: Enables a focus/break timer startable from the right-click menu.
+  - Media: true
+    $name: Media player & controls
+    $description: Shows album art, song info, visualizer, and playback controls when media is active.
+  - MediaAutoExpand: false
+    $name: Auto-expand on track change
+    $description: Expand briefly when a new track starts playing.
+  - MediaExpandBlocklist: ""
+    $name: Media auto-expand blocklist
+    $description: 'Comma-separated app or site names that never auto-expand on track change (e.g. chrome, youtube).'
+  - MediaPillClock: false
+    $name: Show clock in collapsed media pill
+    $description: Show current time beside album art in the collapsed media pill.
   - MediaTabLyrics: false
-    $name: Lyrics in the media tab
-    $description: Adds a lyrics button to the media player controls to toggle an immersive lyrics view over the media tab. Can also be toggled from the right-click menu.
+    $name: Immersive lyrics inside media tab
+    $description: Adds an inline lyrics toggle button to the media player controls.
   - Lyrics: false
-    $name: Lyrics module
-    $description: Shows synced lyrics for the current track (fetched from LRCLIB, a free open-source lyrics database) while the island is expanded. Scroll to the Lyrics tab to view them.
+    $name: Synced Lyrics tab (LRCLIB)
+    $description: Fetches synced lyrics from LRCLIB and adds a Lyrics tab while media is active.
   - LyricsVisualizer: true
     $name: Show visualizer in Lyrics tab
-    $description: Shows a small live audio waveform next to the Lyrics title while a track is playing.
+    $description: Shows a live audio waveform in the Lyrics tab while playing.
   - KaraokeLyrics: true
-    $name: Karaoke-style glow
-    $description: Lights up the active lyric line progressively, left to right, in sync with the song.
+    $name: Karaoke-style progressive wipe
+    $description: Highlights active lyric lines progressively in sync with playback.
   - KaraokeLetterGlow: true
     $name: Karaoke letter glow
-    $description: As the karaoke light sweeps across the line, letters near the wipe boundary softly glow, then fade out behind it.
+    $description: Softly illuminates letters near the active karaoke wipe edge.
+  - LyricsNeighborLinesVisible: false
+    $name: Bright neighboring lyric lines
+    $description: Make surrounding lyric lines clearly legible instead of faint.
   - LyricsOffsetMs: 0
     $name: Lyrics sync offset - speakers / wired (ms)
-    $description: "Fine-tunes lyric timing in milliseconds (-3000 to 3000, 1 ms steps). Positive = lyrics appear EARLIER, negative = LATER. Raise it if lyrics feel late, lower it if they feel early. Applies to every lyric view (Lyrics tab, collapsed pill, media-tab panel and the karaoke wipe). This value is used whenever the default audio output is NOT a Bluetooth device. You can also nudge it from the right-click menu under Lyrics sync."
+    $description: "Timing offset in ms (-3000 to 3000; positive = earlier, negative = later)."
   - LyricsOffsetBluetoothMs: 0
-    $name: Lyrics sync offset - Bluetooth output (ms)
-    $description: "Same as above (-3000 to 3000 ms, positive = EARLIER, negative = LATER), but used automatically while the default audio output is a Bluetooth device. Bluetooth adds latency, so lyrics usually need to be shifted LATER (a negative value) here. The island switches between the two values by itself when the output changes."
-  - LyricsNeighborLinesVisible: false
-    $name: Show neighboring lyric lines clearly
-    $description: By default the lines above and below the active line are only a faint ghost. Turn this on to make them clearly readable.
-  - LyricsCache: true
-    $name: Lyrics cache (disk)
-    $description: Instant lyrics, less load on LRCLIB, tiny disk use, clearable anytime. Stored in the mod's storage folder. Turn off to stop all lyrics disk reads and writes.
+    $name: Lyrics sync offset - Bluetooth (ms)
+    $description: "Timing offset in ms (-3000 to 3000) used automatically on Bluetooth audio output."
   - LyricsCacheMaxMB: '25'
-    $name: Lyrics cache size limit
-    $description: Least recently used files are deleted once the cache grows past this. Off disables the disk cache.
+    $name: Lyrics disk cache limit
+    $description: Local disk cache size for fetched lyrics. Choose Off to disable all lyrics disk reads/writes.
     $options:
-      - '0': Off
+      - '0': Off (disable disk cache)
       - '10': 10 MB
       - '25': 25 MB (default)
       - '100': 100 MB
+  - Weather: true
+    $name: Weather widget & tab
+    $description: Show weather next to the idle clock and include a Weather dashboard tab.
+  - WeatherCity: ""
+    $name: Weather city (optional)
+    $description: Enter a city name (e.g. London). Leave blank for automatic IP geolocation.
+  - WeatherFahrenheit: false
+    $name: Use Fahrenheit
+    $description: Display weather temperature and wind speed in imperial units.
+  - QuickLookup: false
+    $name: Quick Lookup (hotkey)
+    $description: Open an inline Wiktionary/Wikipedia lookup box via hotkey. Searches are only sent when submitted.
+  - FileTrayModule: false
+    $name: File Tray shelf
+    $description: Drag files or snippets onto the overlay to park quick-open/drag-out references.
+  - FileTrayMaxItems: 10
+    $name: File Tray capacity
+    $description: 1 to 25 items before the oldest drops off.
+  - FileTrayPersist: true
+    $name: Save File Tray list to disk
+    $description: Remember File Tray paths/snippets across restarts (stores references only).
+  - ClockFormat: system
+    $name: Clock format
+    $description: Choose 12-hour, 24-hour, or follow Windows locale.
+    $options:
+      - system: Follow Windows locale
+      - 12h: 12-hour (3:07 PM)
+      - 24h: 24-hour (15:07)
+  - ShowSeconds: false
+    $name: Show seconds on clock
+    $description: Display seconds in the clock strip/card (redraws every second while visible).
+  - DateFormat: ""
+    $name: Custom date format
+    $description: 'Leave empty to follow Windows locale, or use yyyy/MM/dd/MMM/MMMM/ddd patterns.'
+  - DateFirst: false
+    $name: Show date above time
+    $description: Place the date above the time in the expanded clock dashboard.
+  - FirstDayOfWeek: auto
+    $name: Calendar first day of week
+    $description: Controls starting column in the Calendar tab.
+    $options:
+      - auto: Auto (Follow Windows)
+      - monday: Monday
+      - sunday: Sunday
   - Language: auto
-    $name: Language
-    $description: Language for the island's own text labels. Auto follows your Windows display language.
+    $name: UI language
+    $description: Language for overlay labels.
     $options:
       - auto: Auto (Follow Windows)
       - en: English
@@ -418,160 +342,216 @@ A deeply customizable, native Direct2D desktop overlay and HUD for Windows, buil
       - zh: 简体中文 (Simplified Chinese)
       - ja: 日本語 (Japanese)
       - ko: 한국어 (Korean)
-  - ClockFormat: system
-    $name: Clock format
-    $description: Choose 12-hour or 24-hour time, or follow your Windows locale setting.
+  $name: 4. Alerts, FPS & Modules
+- Indicators:
+  - PrivacyDots: true
+    $name: Show mic & camera privacy dots
+    $description: Master toggle for active microphone and webcam indicator dots.
+  - PrivacyDotsMic: true
+    $name: Microphone dot
+    $description: Show indicator dot when microphone capture is active.
+  - PrivacyDotsMicHex: "#FF9500"
+    $name: Microphone dot color
+    $description: Hex color for the microphone indicator dot.
+  - PrivacyDotsCam: true
+    $name: Camera dot
+    $description: Show indicator dot when webcam capture is active.
+  - PrivacyDotsCamHex: "#34C759"
+    $name: Camera dot color
+    $description: Hex color for the camera indicator dot.
+  $name: 5. Privacy Indicators
+- Appearance:
+  - Position: top-center
+    $name: Screen position
+    $description: Where the overlay sits on the monitor.
     $options:
-      - system: Follow Windows locale
-      - 12h: 12-hour (3:07 PM)
-      - 24h: 24-hour (15:07)
-  - ShowSeconds: false
-    $name: Show seconds on the clock
-    $description: Include seconds in the expanded clock. Costs a little more CPU because the clock then redraws every second.
-  - DateFormat: ""
-    $name: Custom date format
-    $description: 'Custom date pattern for the idle dashboard. Leave empty to follow your Windows locale. Supports yyyy (year), MM / M (month), dd / d (day), MMM (short month name), MMMM (full month name), ddd / dddd (weekday). Any other characters are printed as-is, so CJK formats like yyyy年MM月dd日 work.'
-  - DateFirst: false
-    $name: Show date above the time
-    $description: Swap the idle dashboard so the date is the headline and the time sits beneath it.
-  - FirstDayOfWeek: auto
-    $name: First day of the week
-    $description: Which weekday the calendar grid starts on. Auto follows your Windows regional format.
+      - top-center: Top Center
+      - top-left: Top Left
+      - top-right: Top Right
+      - bottom-center: Bottom Center
+      - bottom-left: Bottom Left
+      - bottom-right: Bottom Right
+  - TargetMonitor: primary
+    $name: Target monitor
+    $description: Display to anchor on, or Follow Mouse for multi-monitor setups.
     $options:
-      - auto: Auto (Follow Windows)
-      - monday: Monday
-      - sunday: Sunday
-  - QuickLookup: false
-    $name: Quick Lookup (hotkey)
-    $description: "Press the Quick Lookup hotkey (Shortcuts tab) to open a search box on the island. Type a word or short phrase and press Enter, or pick your clipboard text or a recent lookup. Nothing is sent anywhere until you submit a search; searches go to en.wiktionary.org and en.wikipedia.org (and api.dictionaryapi.dev as a backup dictionary). Recent lookups are kept in memory only and cleared when the mod restarts."
-  - FileTrayModule: false
-    $name: File Tray (drag & drop shelf)
-    $description: Adds a File Tray card to the scroll loop. Drag files onto the island to park them there, then click to open one, or use the right-click menu to clear the shelf. Files are only referenced, never copied or moved.
-  - FileTrayMaxItems: 10
-    $name: File Tray capacity
-    $description: 1 to 25. How many files the shelf keeps before the oldest one drops off.
-  - FileTrayPersist: true
-    $name: File Tray remembers items (disk)
-    $description: Keeps the tray's contents across restarts, in the mod's storage folder. Only file paths and pasted text snippets are stored, never copies of your files. Turn off to stop all disk reads and writes and delete the saved list.
-  - MediaExpandBlocklist: ""
-    $name: Never auto-expand for these apps
-    $description: 'Comma-separated list of app or site names that should never make the island expand on a track change, while still updating quietly in the collapsed pill. Matched loosely against the media source and title, for example: chrome, tiktok, youtube.'
-  - GameOverlayShowFps: true
-    $name: Game overlay - show FPS
-    $description: Include the frame rate in the game overlay strip.
-  - GameOverlayShowCpu: true
-    $name: Game overlay - show CPU
-    $description: Include CPU utilization in the game overlay strip.
-  - GameOverlayShowGpu: true
-    $name: Game overlay - show GPU
-    $description: Include GPU utilization in the game overlay strip.
-  - GameOverlayShowRam: true
-    $name: Game overlay - show RAM
-    $description: Include memory usage in the game overlay strip.
-  - GameOverlayShowDisk: true
-    $name: Game overlay - show disk
-    $description: Include disk usage in the game overlay strip.
-  - GameOverlayCompact: false
-    $name: Game overlay - compact size
-    $description: Shrink the game overlay to a narrow strip that fits neatly inside the taskbar area.
-  - RealGameFps: true
-    $name: Real game FPS (Windows ETW DXGI/D3D9)
-    $description: Measure actual foreground game frame rate using Windows ETW Present events (zero RTSS/Afterburner needed, zero idle cost — only traces while Game Overlay or Hardware Monitor is visible). Requires Administrator or Performance Log Users membership.
-  - GameFpsFallbackToRender: false
-    $name: Fallback FPS to island render rate
-    $description: When no game is actively presenting or ETW lacks permission, show the island's own UI render FPS instead of "--".
-  $name: Modules & Features
-- Shortcuts:
-  - HideShowHotkeyEnabled: true
-    $name: Enable hide/show hotkey
-    $description: Toggle the island's visibility instantly with a keyboard shortcut. The hotkey is the only way to bring a hidden island back, so leave this on unless you're comfortable re-enabling it from Windhawk settings.
-  - HideShowModifiers: ctrl_alt
-    $name: Hotkey modifiers
-    $description: Modifier keys combined with the letter/number key below.
+      - 'primary': Primary Monitor
+      - '1': Display 1
+      - '2': Display 2
+      - '3': Display 3
+      - '4': Display 4
+      - '5': Display 5
+      - 'follow': Follow Mouse (Active Monitor)
+  - ShapeStyle: default
+    $name: Overlay shape
+    $description: Pill, Windows 11 flyout, or top-edge flush macOS notch.
     $options:
-      - ctrl_alt: Ctrl + Alt
-      - ctrl_shift: Ctrl + Shift
-      - alt_shift: Alt + Shift
-      - win_alt: Win + Alt
-      - ctrl_alt_shift: Ctrl + Alt + Shift
-  - HideShowKey: "D"
-    $name: Hotkey letter/number key
-    $description: A single A-Z or 0-9 key combined with the modifiers above. Falls back to "D" if left blank or invalid.
-  - LookupModifiers: ctrl_alt
-    $name: Quick Lookup hotkey modifiers
-    $description: Modifier keys combined with the Quick Lookup key below.
+      - default: Default (Pill)
+      - w11: Windows 11 (Rounded Box)
+      - notch: macOS Notch (Top Edge Flush)
+  - SizeScale: '1.0'
+    $name: Size scale
+    $description: Scale overall overlay dimensions.
     $options:
-      - ctrl_alt: Ctrl + Alt
-      - ctrl_shift: Ctrl + Shift
-      - alt_shift: Alt + Shift
-      - win_alt: Win + Alt
-      - ctrl_alt_shift: Ctrl + Alt + Shift
-  - LookupKey: "Space"
-    $name: Quick Lookup hotkey key
-    $description: 'Type Space, or a single A-Z or 0-9 key. Falls back to Space if left blank or invalid.'
-  $name: Shortcuts & Hotkeys
-- Discord:
-  - Enabled: true
-    $name: Enable Discord module
-    $description: Master switch for Discord Phoenix (phoenix.exe) and Discord Desktop integration.
-  - DashboardTab: true
-    $name: Discord tab in expanded scroll loop
-    $description: Add an interactive Discord card to the mouse-wheel scroll loop.
-  - VoiceAudioDetect: true
-    $name: Tier 1 - Voice & mic audio detection
-    $description: Detect active audio/microphone sessions for phoenix.exe / Discord.exe using Windows Core Audio (0 idle polling).
-  - AppVolumeControl: true
-    $name: Tier 1 - Per-app Discord volume slider & mute
-    $description: Control Discord's output volume independently from games and music right inside the Discord card.
-  - QuickKeybinds: true
-    $name: Tier 1 - 1-click Mute & Deafen buttons
-    $description: Show Mute and Deafen buttons on the Discord card that send your configured Discord global shortcuts.
-  - MuteKeybind: "ctrl+shift+m"
-    $name: Discord Toggle Mute shortcut
-    $description: 'Keybind sent when clicking Mute (e.g. ctrl+shift+m, alt+m, f9).'
-  - DeafenKeybind: "ctrl+shift+d"
-    $name: Discord Toggle Deafen shortcut
-    $description: 'Keybind sent when clicking Deafen (e.g. ctrl+shift+d, alt+d, f10).'
-  - WindowTitlePeek: true
-    $name: Tier 1 - Window title unread & channel peek
-    $description: Read unread ping count "(N)" and active channel/DM from the Discord/Phoenix window title.
-  - NotificationHighlight: true
-    $name: Tier 1 - Discord notification highlight & click-to-focus
-    $description: Style Discord/Phoenix notifications with Discord Blurple and focus Discord when clicked.
-  - WebhookUrl: ""
-    $name: Tier 1 - Discord Webhook URL (optional)
-    $description: Paste a private Discord channel webhook URL to enable 1-click "Send to Discord" from Clipboard, Quick Lookup, and File Tray.
-  - WebhookQuickSend: true
-    $name: Tier 1 - Show "Send to Discord" quick buttons
-    $description: Display the send button on Clipboard alerts, Quick Lookup results, and File Tray when a Webhook URL is configured.
-  - RichPresenceEnabled: false
-    $name: Tier 2 - Rich Presence broadcaster (discord-ipc)
-    $description: Push Live Alerts activities to Discord via local IPC pipe (\\.\pipe\discord-ipc-0..9). Fails silently if Phoenix does not expose the pipe.
-  - RichPresenceClientId: ""
-    $name: Tier 2 - Discord Application Client ID
-    $description: Client ID from the Discord Developer Portal used for SET_ACTIVITY Rich Presence (no privileged scopes required).
-  - RichPresenceMedia: true
-    $name: Tier 2 - Broadcast media playback
-    $description: Share current SMTC track/player (e.g. VLC, browser) via Rich Presence when active.
-  - RichPresenceTimer: true
-    $name: Tier 2 - Broadcast Focus Timer
-    $description: Share active Focus/Break countdown via Rich Presence.
-  - Tier3BridgeEnabled: false
-    $name: Tier 3 - Enable Sunbird bridge (localhost WebSocket/HTTP)
-    $description: Listen on 127.0.0.1 for live voice channel, speaking rings, incoming calls, and unread DM updates from the companion Sunbird TypeScript plugin (0% CPU when idle).
-  - Tier3BridgePort: 6469
-    $name: Tier 3 - Sunbird bridge port
-    $description: Localhost port (1024-65535) shared with the Sunbird bridge plugin.
-  - Tier3VoiceChannelCard: true
-    $name: Tier 3 - Live voice channel & speaking indicators
-    $description: Show connected voice channel, members, speaking green rings, and 2-way Mute/Deafen/Leave controls when bridged.
-  - Tier3IncomingCalls: true
-    $name: Tier 3 - Incoming call pill (Accept / Decline)
-    $description: Pop a live Discord Call alert pill with Accept and Decline buttons when a call arrives via Sunbird.
-  - Tier3UnreadMentions: true
-    $name: Tier 3 - Live unread DM / ping preview
-    $description: Show unread ping count and latest message preview on the Discord card.
-  $name: Discord (Phoenix & Desktop)
+      - '0.8': 0.8x
+      - '1.0': 1.0x
+      - '1.2': 1.2x
+      - '1.5': 1.5x
+      - '1.8': 1.8x
+      - '2.0': 2.0x
+      - '2.5': 2.5x
+  - AutoDpiScale: true
+    $name: Auto DPI scaling
+    $description: Scale automatically to match display DPI (recommended for HiDPI/4K).
+  - OffsetX: 0
+    $name: Offset X (px)
+    $description: Horizontal offset in pixels.
+  - OffsetY: 0
+    $name: Offset Y (px)
+    $description: Vertical offset in pixels (also collapsed offset when Separate Expanded Offset Y is enabled).
+  - SeparateExpandedOffsetY: false
+    $name: Separate Offset Y when expanded
+    $description: Use a distinct vertical offset while expanded.
+  - OffsetYExpanded: 0
+    $name: Offset Y expanded (px)
+    $description: Vertical offset while expanded (requires Separate Offset Y when expanded).
+  - ProgressStyle: slim
+    $name: Media scrubber style
+    $description: Style of the track progress bar in the expanded media player.
+    $options:
+      - slim: Slim
+      - wavy: Wavy
+      - squiggle: Squiggle
+      - bar: Thick Bar
+  - SpectrumStyle: bars
+    $name: Audio spectrum style
+    $description: Style of the live audio visualizer beside album art.
+    $options:
+      - bars: Classic Bars
+      - led: Peak Matrix
+      - plasma: Plasma Thread
+      - orb: Pulse Orb
+  $name: 6. Position, Shape & Scale
+- Themes:
+  - ThemePreset: obsidian
+    $name: Theme preset
+    $description: Choose a built-in palette or Custom to use hex colors below.
+    $options:
+      - obsidian: Obsidian (True Black)
+      - graphite: Graphite (Win11 Dark)
+      - slate: Slate (Cool Blue-Grey)
+      - nord: Nord
+      - evergreen: Evergreen
+      - espresso: Espresso
+      - plum: Plum
+      - porcelain: Porcelain (Light)
+      - custom: Custom Colors (Use Hex Below)
+  - PillOpacity: 96
+    $name: Overlay opacity
+    $description: 35 to 100.
+  - BackdropMaterial: none
+    $name: Windows backdrop blur
+    $description: Apply DWM Blur or Acrylic behind the overlay (requires Windows Transparency effects enabled).
+    $options:
+      - none: Off (solid background)
+      - blur: Blur
+      - acrylic: Acrylic (frosted)
+  - BackdropFillOpacity: 45
+    $name: Backdrop fill opacity
+    $description: 0 to 100. Overlay fill opacity when Blur/Acrylic backdrop is enabled.
+  - BackdropTint: 55
+    $name: Acrylic tint strength
+    $description: 0 to 100. Tint intensity for Blur/Acrylic backdrop.
+  - TintIntensity: 72
+    $name: Background tint intensity
+    $description: 0 to 100. Background darkness behind cards.
+  - MaterialDepth: true
+    $name: Surface depth shading
+    $description: Subtle vertical shading and accent bloom over flat cards.
+  - DropShadow: true
+    $name: Drop shadow
+    $description: Soft elevation shadow beneath the overlay.
+  - AccentBloom: 100
+    $name: Accent bloom intensity
+    $description: 0 to 200. Top accent wash strength.
+  - TextScale: 100
+    $name: Text size (%)
+    $description: 70 to 160. Scale typography independently from Size scale.
+  - FontFamily: ""
+    $name: Font family
+    $description: Custom font family (e.g. Segoe UI, Consolas). Leave blank for system default.
+  - AccentColorMode: auto
+    $name: Accent color source
+    $description: How accent color is selected.
+    $options:
+      - auto: Auto (from album art)
+      - system: Windows System Accent
+      - custom: Custom hex
+  - CustomAccentHex: "#4cc9f0"
+    $name: Custom accent hex
+    $description: Hex color used when Accent color source is Custom.
+  - ClockAccentGlow: true
+    $name: Clock background glow
+    $description: Soft accent glow behind the expanded clock display.
+  - ContourBorderMode: default
+    $name: Outer border style
+    $description: Default theme border, Auto album-art accent, or Borderless.
+    $options:
+      - default: Default
+      - auto: Auto (from album art)
+      - borderless: Borderless
+  - ContourBorderHex: "#1E1E22"
+    $name: Border hex color
+    $description: Custom border color (overrides Theme preset when changed from default).
+  - PillBgColor: "#08080A"
+    $name: Background hex color
+    $description: Custom background color; supports 8-digit #RRGGBBAA translucency.
+  - TextPrimaryColor: "#FFFFFF"
+    $name: Primary text color
+    $description: Main title and value text color.
+  - TextSecondaryColor: "#9B9BA5"
+    $name: Secondary text color
+    $description: Artist and muted label text color.
+  $name: 7. Themes, Backdrop & Colors
+- Animations:
+  - TargetFPS: auto
+    $name: Refresh rate / FPS
+    $description: Animation frame pacing (Auto matches your monitor refresh rate).
+    $options:
+      - auto: Auto (Match Monitor Refresh Rate)
+      - '60': 60 FPS (Eco / Standard)
+      - '90': 90 FPS
+      - '120': 120 FPS
+      - '144': 144 FPS
+      - '165': 165 FPS
+      - '240': 240 FPS
+      - '360': 360 FPS
+      - '500': 500 FPS
+  - AnimationStyle: default
+    $name: Spring bounciness
+    $description: Spring physics profile for resizing and state changes.
+    $options:
+      - smooth: Smooth (No bounce)
+      - default: Default
+      - bouncy: Bouncy
+      - snappy: Snappy
+  - AnimationSpeed: normal
+    $name: Animation speed
+    $description: Overall speed multiplier for animations.
+    $options:
+      - very-slow: Very Slow (0.5x)
+      - slow: Slow (0.75x)
+      - normal: Normal (1.0x)
+      - fast: Fast (1.35x)
+      - very-fast: Very Fast (1.65x)
+      - ultra-fast: Ultra Fast (2.0x)
+  - ExpandedMediaTransitions: false
+    $name: Media track transitions
+    $description: Animate text slides and cover flips on track changes.
+  - PillCoverSpin: false
+    $name: Collapsed cover spin
+    $description: Spin mini album art in the collapsed pill when tracks change.
+  $name: 8. Animations & Frame Rate
 */
 // ==/WindhawkModSettings==
 
@@ -3174,12 +3154,7 @@ void LoadSettings() {
 
     next.customAccent = ColorFromHex(GetStringSettingCopy(L"Themes.CustomAccentHex"), next.customAccent);
 
-    const std::wstring calAccent = GetStringSettingWithFallback(L"Themes.CalendarAccent", L"CalendarWeather.CalendarAccent", L"Modules.CalendarAccent");
-    if (EqualsNoCase(calAccent, L"system")) {
-        next.calendarAccent = CalendarAccentMode::System;
-    } else {
-        next.calendarAccent = CalendarAccentMode::Accent;
-    }
+    next.calendarAccent = CalendarAccentMode::Accent;
 
     const std::wstring fpsStr = GetStringSettingWithFallback(L"Animations.TargetFPS", L"Appearance.TargetFPS");
     if (EqualsNoCase(fpsStr, L"auto") || fpsStr.empty()) {
@@ -3416,12 +3391,24 @@ void LoadSettings() {
     next.gameOverlayShowDisk = Wh_GetIntSetting(L"Modules.GameOverlayShowDisk") != 0;
     next.gameOverlayCompact = Wh_GetIntSetting(L"Modules.GameOverlayCompact") != 0;
     next.realGameFps = Wh_GetIntSetting(L"Modules.RealGameFps") != 0;
-    next.gameFpsFallbackToRender = Wh_GetIntSetting(L"Modules.GameFpsFallbackToRender") != 0;
+    next.gameFpsFallbackToRender = false;
 
     // ── Deep sleep / hotkey-only idle behavior ───────────────────────────────
     next.startHidden = Wh_GetIntSetting(L"Behavior.StartHidden") != 0;
     next.deepSleepWhenHidden = Wh_GetIntSetting(L"Behavior.DeepSleepWhenHidden") != 0;
-    next.wakeOnEventsWhenHidden = Wh_GetIntSetting(L"Behavior.WakeOnEventsWhenHidden") != 0;
+    {
+        const std::wstring wakeMode = GetStringSettingCopy(L"Behavior.WakeMode");
+        if (EqualsNoCase(wakeMode, L"hotkey")) {
+            next.wakeOnEventsWhenHidden = false;
+            next.unhideOnHover = false;
+        } else if (EqualsNoCase(wakeMode, L"events")) {
+            next.wakeOnEventsWhenHidden = true;
+            next.unhideOnHover = false;
+        } else {
+            next.wakeOnEventsWhenHidden = true;
+            next.unhideOnHover = true;
+        }
+    }
     next.disableHooksWhenSleeping = Wh_GetIntSetting(L"Behavior.DisableHooksWhenSleeping") != 0;
 
     // ── Discord (Phoenix via Sunbird & Desktop) ──────────────────────────────
@@ -3437,11 +3424,13 @@ void LoadSettings() {
     next.discordWindowTitlePeek = Wh_GetIntSetting(L"Discord.WindowTitlePeek") != 0;
     next.discordNotificationHighlight = Wh_GetIntSetting(L"Discord.NotificationHighlight") != 0;
     next.discordWebhookUrl = GetStringSettingCopy(L"Discord.WebhookUrl");
-    next.discordWebhookQuickSend = Wh_GetIntSetting(L"Discord.WebhookQuickSend") != 0;
-    next.discordRichPresenceEnabled = Wh_GetIntSetting(L"Discord.RichPresenceEnabled") != 0;
+    next.discordWebhookQuickSend = !next.discordWebhookUrl.empty();
     next.discordRichPresenceClientId = GetStringSettingCopy(L"Discord.RichPresenceClientId");
     next.discordRichPresenceMedia = Wh_GetIntSetting(L"Discord.RichPresenceMedia") != 0;
     next.discordRichPresenceTimer = Wh_GetIntSetting(L"Discord.RichPresenceTimer") != 0;
+    next.discordRichPresenceEnabled =
+        !next.discordRichPresenceClientId.empty() &&
+        (next.discordRichPresenceMedia || next.discordRichPresenceTimer);
     next.discordTier3BridgeEnabled = Wh_GetIntSetting(L"Discord.Tier3BridgeEnabled") != 0;
     next.discordTier3BridgePort = ClampInt(Wh_GetIntSetting(L"Discord.Tier3BridgePort"), 1024, 65535);
     if (next.discordTier3BridgePort < 1024) next.discordTier3BridgePort = 6469;
@@ -3471,7 +3460,6 @@ void LoadSettings() {
     next.lyricsOffsetBtMs = ClampInt(Wh_GetIntSetting(L"Modules.LyricsOffsetBluetoothMs"),
                                      -kLyricsOffsetLimitMs, kLyricsOffsetLimitMs);
     PublishLyricsOffsets(next.lyricsOffsetMs, next.lyricsOffsetBtMs);
-    next.lyricsCache = Wh_GetIntSetting(L"Modules.LyricsCache") != 0;
     {
         const std::wstring capStr = GetStringSettingCopy(L"Modules.LyricsCacheMaxMB");
         int capMb = 25;  // default, also used if the value is unparsable
@@ -3482,10 +3470,10 @@ void LoadSettings() {
             if (parsed > 0) capMb = ClampInt(parsed, 1, 1024);
         }
         next.lyricsCacheMaxMB = capMb;
+        next.lyricsCache = (capMb > 0);
     }
     const std::wstring hideSec = GetStringSettingWithFallback(L"Behavior.AutoHideIdleSeconds", L"Appearance.AutoHideIdleSeconds");
     next.autoHideIdleSeconds = hideSec.empty() ? 0 : _wtoi(hideSec.c_str());
-    next.unhideOnHover = Wh_GetIntSetting(L"Behavior.UnhideOnHover") != 0;
     next.alwaysOnTop = Wh_GetIntSetting(L"Behavior.AlwaysOnTop") != 0;
     const int localExpandOnHover = Wh_GetIntValue(L"ExpandOnHoverOverride", -1);
     next.expandOnHover = localExpandOnHover >= 0 ? (localExpandOnHover != 0) : (Wh_GetIntSetting(L"Behavior.ExpandOnHover") != 0);
@@ -3504,7 +3492,6 @@ void LoadSettings() {
         next.mediaTabLyrics = mediaTabLyricsOverride >= 0 ? (mediaTabLyricsOverride != 0)
                                                           : (mediaTabLyricsSetting != 0);
     }
-    next.autoDpiScale = Wh_GetIntSetting(L"Appearance.AutoDpiScale") != 0;
     next.offsetX = Wh_GetIntSetting(L"Appearance.OffsetX");
     next.offsetY = Wh_GetIntSetting(L"Appearance.OffsetY");
     next.separateExpandedOffsetY = Wh_GetIntSetting(L"Appearance.SeparateExpandedOffsetY") != 0;
@@ -3653,7 +3640,7 @@ void LoadSettings() {
         next.pillOpacity = 0.88f;
     }
 
-    next.borderMergedMode = Wh_GetIntSetting(L"Appearance.BorderMergedMode") != 0;
+    next.borderMergedMode = false;
     next.autoHideFullscreen = Wh_GetIntSetting(L"Behavior.AutoHideFullscreen") != 0;
     next.hardwareMonitorModule = Wh_GetIntSetting(L"Modules.HardwareMonitorModule") != 0;
     const std::wstring borderModeStr = GetStringSettingCopy(L"Themes.ContourBorderMode");
