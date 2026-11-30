@@ -3,21 +3,21 @@
 **Author:** [SixEyedVixen](https://github.com/SixEyedVixen)  
 **Target:** Windhawk (`explorer.exe` isolated tool host — works in both Portable and Installed Windhawk)
 
-A deeply customizable Direct2D desktop overlay and HUD for Windows featuring **True Deep Sleep** idle parking, **Windows ETW Real Game FPS** monitoring (zero RTSS/Afterburner), **Exoplanetes Achievement Alerts**, and modular **Discord Phoenix (via Sunbird) + Desktop** integration across Tiers 1–3.
+Live Alerts is the desktop overlay I wanted for my own setup: a deeply customizable Direct2D HUD for Windows that stays out of the way until something matters. It has **True Deep Sleep** idle parking, **real game FPS** through Windows ETW (no RTSS or Afterburner), **achievement alerts from Exoplanetes**, and modular **Discord Phoenix (via Sunbird) and desktop** integration across Tiers 1–3.
 
 ---
 
 ## Works with Exoplanetes
 
-[**Exoplanetes**](https://github.com/SixEyedVixen/Exoplanetes) is a companion game launcher by the same author, for PowerToys Command Palette or as a standalone app. It finds your games across Steam, Epic, GOG, Xbox, emulators and local folders, and watches for new achievement unlocks. live-alerts shows them. Each works fine on its own.
+Live Alerts pairs with [**Exoplanetes**](https://github.com/SixEyedVixen/Exoplanetes), the game launcher I also made, for PowerToys Command Palette or as a standalone app. Exoplanetes finds your games across Steam, Epic, GOG, Xbox, emulators and local folders, and watches for new achievement unlocks. Live Alerts shows them. You can use either one on its own.
 
-How they work together:
+Here's how they work together:
 
-- **Achievement popups:** with its achievement watcher on, Exoplanetes sends every new unlock (Steam, Steam emulators, Ubisoft emulators, Achievement Watcher data, and RetroAchievements for emulator games) to live-alerts using the payload below, with the game's cover (`coverPath`) for the card backdrop and accent tint, `rarity` when known, and `platinum` for the unlock that completes a game.
-- **Game sessions:** Exoplanetes sends `{"type":"game","state":"start"}` when a game it launched actually starts and `"stop"` when it closes, so the **Achievements tab** appears only while you play.
-- **Transport:** `WM_COPYDATA` to the live-alerts window first (wakes it from Deep Sleep), then the localhost bridge (`POST http://127.0.0.1:6469/event`) as a fallback. Everything stays on your PC.
+- **Achievement popups:** with its achievement watcher on, Exoplanetes sends every new unlock (Steam, Steam emulators, Ubisoft emulators, Achievement Watcher data, and RetroAchievements for emulator games) using the payload below. It includes the game's cover (`coverPath`) for the card backdrop and accent tint, `rarity` when it's known, and `platinum` for the unlock that completes a game.
+- **Game sessions:** Exoplanetes sends `{"type":"game","state":"start"}` when a game it launched actually starts, and `"stop"` when it closes, so the **Achievements tab** only shows while you're playing.
+- **Transport:** `WM_COPYDATA` to the Live Alerts window first (it wakes the overlay from Deep Sleep), then the localhost bridge (`POST http://127.0.0.1:6469/event`) as a fallback. Everything stays on your PC.
 
-Setup: keep **`AchievementAlertsEnabled`** on here, and in Exoplanetes turn on the achievement watcher in **Configure Emulators, Achievements & IGDB...**. Details are in the [Exoplanetes README](https://github.com/SixEyedVixen/Exoplanetes#works-with-live-alerts).
+To set it up, leave **`AchievementAlertsEnabled`** on here, and in Exoplanetes turn on the achievement watcher in **Configure Emulators, Achievements & IGDB...**. I've put the full details in the [Exoplanetes README](https://github.com/SixEyedVixen/Exoplanetes#works-with-live-alerts).
 
 ---
 
