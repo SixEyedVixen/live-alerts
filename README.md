@@ -7,6 +7,20 @@ A deeply customizable Direct2D desktop overlay and HUD for Windows featuring **T
 
 ---
 
+## Works with Exoplanetes
+
+[**Exoplanetes**](https://github.com/SixEyedVixen/Exoplanetes) is a companion game launcher by the same author, for PowerToys Command Palette or as a standalone app. It finds your games across Steam, Epic, GOG, Xbox, emulators and local folders, and watches for new achievement unlocks. live-alerts shows them. Each works fine on its own.
+
+How they work together:
+
+- **Achievement popups:** with its achievement watcher on, Exoplanetes sends every new unlock (Steam, Steam emulators, Ubisoft emulators, Achievement Watcher data, and RetroAchievements for emulator games) to live-alerts using the payload below, with the game's cover (`coverPath`) for the card backdrop and accent tint, `rarity` when known, and `platinum` for the unlock that completes a game.
+- **Game sessions:** Exoplanetes sends `{"type":"game","state":"start"}` when a game it launched actually starts and `"stop"` when it closes, so the **Achievements tab** appears only while you play.
+- **Transport:** `WM_COPYDATA` to the live-alerts window first (wakes it from Deep Sleep), then the localhost bridge (`POST http://127.0.0.1:6469/event`) as a fallback. Everything stays on your PC.
+
+Setup: keep **`AchievementAlertsEnabled`** on here, and in Exoplanetes turn on the achievement watcher in **Configure Emulators, Achievements & IGDB...**. Details are in the [Exoplanetes README](https://github.com/SixEyedVixen/Exoplanetes#works-with-live-alerts).
+
+---
+
 ## Repository Contents
 
 - [`live-alerts.wh.cpp`](./live-alerts.wh.cpp) — Full Windhawk mod source (`@id live-alerts`).
