@@ -26,7 +26,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Validate Windhawk mod, Sunbird bridge, and helper script
+      - name: Validate Windhawk mod and helper script
         id: meta
         shell: pwsh
         run: |
@@ -50,13 +50,6 @@ jobs:
               throw "Could not parse // @version from $modPath"
           }
           $version = $versionMatch.Groups[1].Value
-
-          $bridgePath = "sunbird-live-alerts-bridge/live-alerts-bridge.js"
-          if (-not (Test-Path $bridgePath)) { throw "Missing $bridgePath" }
-          node --check $bridgePath
-          if ($LASTEXITCODE -ne 0) {
-              throw "JavaScript syntax check failed for $bridgePath"
-          }
 
           $psHelperPath = "tools/send-live-alert-achievement.ps1"
           if (-not (Test-Path $psHelperPath)) { throw "Missing $psHelperPath" }
@@ -88,14 +81,13 @@ jobs:
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding UTF8
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding UTF8
           "should_release=$shouldRelease" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding UTF8
-          Write-Host "Verified mod v$version, Sunbird JS bridge, and PowerShell helper (tag=$tag, should_release=$shouldRelease)."
+          Write-Host "Verified mod v$version and PowerShell helper (tag=$tag, should_release=$shouldRelease)."
 
       - name: Package release artifacts
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item "live-alerts.wh.cpp" "dist/live-alerts.wh.cpp"
-          Compress-Archive -Path "sunbird-live-alerts-bridge/*" -DestinationPath "dist/sunbird-live-alerts-bridge.zip" -Force
           Copy-Item "tools/send-live-alert-achievement.ps1" "dist/send-live-alert-achievement.ps1"
           Get-ChildItem dist
 
@@ -125,5 +117,4 @@ jobs:
           generate_release_notes: true
           files: |
             dist/live-alerts.wh.cpp
-            dist/sunbird-live-alerts-bridge.zip
             dist/send-live-alert-achievement.ps1

@@ -3,7 +3,7 @@
 **Author:** [SixEyedVixen](https://github.com/SixEyedVixen)  
 **Target:** Windhawk (`explorer.exe` isolated tool host — works in both Portable and Installed Windhawk)
 
-Live Alerts is the desktop overlay I wanted for my own setup: a deeply customizable Direct2D HUD for Windows that stays out of the way until something matters. It has **True Deep Sleep** idle parking, **real game FPS** through Windows ETW (no RTSS or Afterburner), **achievement alerts from Exoplanetes**, and modular **Discord Phoenix (via Sunbird) and desktop** integration across Tiers 1–3.
+Live Alerts is the desktop overlay I wanted for my own setup: a deeply customizable Direct2D HUD for Windows that stays out of the way until something matters. It has **True Deep Sleep** idle parking, **real game FPS** through Windows ETW (no RTSS or Afterburner), **achievement alerts from Exoplanetes**, and modular **Discord Phoenix (over Discord RPC, no plugins) and desktop** integration across Tiers 1–3.
 
 ---
 
@@ -24,7 +24,6 @@ To set it up, leave **`AchievementAlertsEnabled`** on here, and in Exoplanetes t
 ## Repository Contents
 
 - [`live-alerts.wh.cpp`](./live-alerts.wh.cpp) — Full Windhawk mod source (`@id live-alerts`).
-- [`sunbird-live-alerts-bridge/live-alerts-bridge.js`](./sunbird-live-alerts-bridge/live-alerts-bridge.js) — Optional companion plugin for **Discord Phoenix / Sunbird** (DM and mention alerts).
 - [`tools/send-live-alert-achievement.ps1`](./tools/send-live-alert-achievement.ps1) — Zero-dependency PowerShell `'LAEV'` achievement feeder & JSONL log watcher (for RetroAchievements, Playnite, GOG, RPCS3/PCSX2/Dolphin, or testing).
 
 ---
@@ -54,7 +53,7 @@ To set it up, leave **`AchievementAlertsEnabled`** on here, and in Exoplanetes t
 - **Rarity / Tier Styling, Shimmer & Sound Cue:** Supports optional `"tier"` (`bronze` / `silver` / `gold` / `platinum`) and `"rarity"` (`0`–`100`%) fields driving badge border color, header tags, a ~0.85s diagonal unlock shimmer, and an optional built-in subtle synthesized chime (`AchievementSoundEnabled`) or custom `.wav` file (`AchievementSoundPath`, respects Windows Do Not Disturb).
 - **Game Art (`coverPath`) & Dynamic Accent Tinting:** Optional `"coverPath"` supplies a pre-blurred card backdrop (`AchievementCoverBackdrop`), auto-tinted accent colors (`AccentMode: auto`), and a compact square cover badge on the **Game Overlay** strip (`GameOverlayShowGameBadge`).
 - **Deep-Sleep-Safe IPC (`WM_COPYDATA`):** External watchers such as [Exoplanetes](https://github.com/SixEyedVixen/Exoplanetes) or [`tools/send-live-alert-achievement.ps1`](./tools/send-live-alert-achievement.ps1) can deliver UTF-8 JSON payloads directly to `FindWindowW("Windhawk.LiveAlerts", nullptr)` with `dwData = 0x4C414556` (`'LAEV'`), waking an auto-hidden/deep-sleeping overlay cleanly (unless manually hidden or `WakeMode: hotkey`).
-- **Localhost Bridge (`POST /event` & `ws://127.0.0.1:6469/ws`):** Also accepts `"type": "achievement"` payloads when the Sunbird plugin bridge is enabled.
+- **Localhost Bridge (`POST /event` & `ws://127.0.0.1:6469/ws`):** Also accepts `"type": "achievement"` payloads when **Localhost bridge** (`Discord.Tier3BridgeEnabled`) is on.
 - **Payload Schema:**
   ```json
   {
@@ -89,23 +88,30 @@ To set it up, leave **`AchievementAlertsEnabled`** on here, and in Exoplanetes t
   - Without permission the chip shows `FPS: setup` (strip: `N/A`) instead of faking a frame rate.
 - **On/off switch:** **Ctrl+Alt+H** (configurable in `Shortcuts`) or right-click > **Hardware monitor** turns hardware monitoring as a whole on or off. Off stops every CPU/GPU/RAM/disk/network/FPS reading, closes the performance counters and the ETW FPS session, frees their buffers, and hides the Hardware tab and the stats strip; a short "Hardware monitor off" pill confirms it. On brings the Hardware tab back without jumping to it. The state is remembered across restarts. Show or hide the stats strip itself from the right-click menu (**Show game overlay**).
 
-### 4. Discord Phoenix (Sunbird) & Desktop (`Discord`)
+### 4. Discord Phoenix & Desktop (`Discord`)
 - **Collapsed pill:** while Discord runs, a Discord badge with your unread count or voice status sits in front of the clock and temperature (`CollapsedPillInfo`). The expanded clock tab shows the same summary above the time.
 - **Discord activity tab (`ActivityTab`):** a second Discord tab, only while Discord is running, listing recent DMs/mentions, the channel you're viewing, and voice details. Click it to focus Discord.
-- **Reliable alerts:** toasts are polled twice a second and bursts are merged (newest shown, "N new Discord messages"), Discord minimised to the tray is still detected, and with the Sunbird bridge every DM/mention raises an alert itself (deduplicated against the Windows toast).
+- **Reliable alerts:** toasts are polled twice a second and bursts are merged (newest shown, "N new Discord messages"), Discord minimised to the tray is still detected, and with Discord RPC signed in every DM/mention raises an alert itself (deduplicated against the Windows toast).
 Every sub-feature is independently toggleable in Mod Settings:
-- **Tier 1 (OS & Window APIs — No Plugin Needed):**
-  - Voice/mic activity detection (`phoenix.exe` / `discord*.exe`) and per-app `ISimpleAudioVolume` volume slider + mute on the Discord tab.
-  - **Mute & Deafen buttons**, shown while you're in a call. They press Discord's own Toggle Mute / Toggle Deafen shortcuts (default Ctrl+Shift+M / Ctrl+Shift+D, set under **Discord -> Mute shortcut / Deafen shortcut**) in the Discord window, then give focus back. With Discord closed to the tray they only work if those are global keybinds in Discord. The button state is tracked on the island, so it can drift if you also toggle in Discord itself.
+- **Tier 1 (OS & Window APIs, nothing to set up):**
+  - Voice/mic activity detection (`phoenix.exe` / `discord*.exe`, including Phoenix's `DiscordDevelopment.exe`) and per-app `ISimpleAudioVolume` volume slider + mute on the Discord tab.
+  - **Mute & Deafen buttons**, shown while you're in a call. With Discord RPC signed in (Tier 2) they set Discord's mute/deafen directly and always match Discord. Otherwise they press Discord's own Toggle Mute / Toggle Deafen shortcuts (default Ctrl+Shift+M / Ctrl+Shift+D, set under **Discord -> Mute shortcut / Deafen shortcut**) in the Discord window, then give focus back; that state is tracked on the island and can drift if you also toggle in Discord itself.
   - Window-title channel/unread peek, Blurple (`#5865F2`) Discord notification highlight + click-to-focus, 1-click Webhook send buttons on Clipboard, Quick Lookup, File Tray, Achievements, and Discord tabs, plus **opt-in automatic milestone webhook posts** (`AutoWebhookMilestones` + `AutoWebhookRarityThreshold`) for Platinum or rare unlocks.
-- **Tier 2 (Local RPC Pipe):**
-  - Toggleable `SET_ACTIVITY` Rich Presence broadcaster (`\\.\pipe\discord-ipc-0..9`) for Focus Timer, **active game + session achievement unlocks** (`RichPresenceAchievements`), and SMTC playback (requires your Discord Application Client ID).
-- **Sunbird plugin (DM and mention alerts):**
-  - Localhost HTTP bridge (`POST /event` on `127.0.0.1:6469`) fed by the Live Alerts Bridge plugin.
-  - To enable: copy `sunbird-live-alerts-bridge/live-alerts-bridge.js` into `%LOCALAPPDATA%\DiscordPhoenix\sunbird\plugins\`, restart Discord Phoenix, and enable **`Discord -> DM and mention alerts (Sunbird plugin)`** in Mod Settings. The plugin needs `// @permissions gateway hooks http discord` (already in its header).
-  - Role pings are off by default. To get them for a few servers, open the plugin's settings in Discord Phoenix and put the server IDs in **Role ping servers** (Developer Mode -> right-click server -> Copy Server ID). **Only these roles** optionally limits that to specific role IDs.
-  - **Image previews (`Discord.AttachmentPreviews`: Off / DMs only / Everywhere, default DMs only):** the first attachment of a DM or mention shows as a thumbnail on the alert and in Recent messages. The plugin sends Discord's media-proxy link resized to about 160x120 (videos as a still frame, GIF/WebP as PNG); the island downloads only that, from Discord's own media hosts over HTTPS, capped at 512 KB and never the original file, on a background thread (at most 2 at once). Spoilers are never downloaded and show an eye icon; other files show a document icon. Each thumbnail is about 75 KB (at most 8, so about 0.6 MB) and all are freed when the island sleeps or the entry drops off the list.
-  - Sunbird's plugin API only exposes message and ready events, so through Sunbird the bridge delivers **new DMs and mentions**. Voice channel members, speaking rings and incoming-call pills need events Sunbird doesn't provide yet; voice activity is still detected from Windows audio.
+- **Tier 2 (Discord RPC, `\.\pipe\discord-ipc-0..9`):** talks to Discord's own local RPC. Nothing is injected into Discord and no plugin is needed.
+  - **Rich Presence:** `SET_ACTIVITY` for Focus Timer, **active game + session achievement unlocks** (`RichPresenceAchievements`), and SMTC playback.
+  - **Live DMs and mentions (`RpcEvents`):** `NOTIFICATION_CREATE` pops every DM and mention Discord would notify you about, with author, channel and a preview, even while Windows hides Discord's toast. Which server messages and role pings count follows each server's notification settings in Discord.
+  - **Voice:** who is in your call and who is talking (`VOICE_STATE_*`, `SPEAKING_*`), your real mute/deafen state (`VOICE_SETTINGS_UPDATE`), and a **Leave** button on the voice card (`Tier3VoiceChannelCard`).
+  - **Image previews (`Discord.AttachmentPreviews`: Off / DMs only / Everywhere, default DMs only):** the first attachment of a DM or mention shows as a thumbnail on the alert and in Recent messages. Live Alerts asks Discord's media proxy for a copy resized to about 160x120 (videos as a still frame, GIF/WebP as PNG) and downloads only that, from Discord's own media hosts over HTTPS, capped at 512 KB and never the original file, on a background thread (at most 2 at once). Spoilers are never downloaded and show an eye icon; other files show a document icon. Each thumbnail is about 75 KB (at most 8, so about 0.6 MB) and all are freed when the island sleeps or the entry drops off the list.
+  - **Unread count:** counted per channel from live alerts and cleared when you switch to Discord (RPC has no read receipts). Entries expire after 30 minutes.
+  - **Setup (once):**
+    1. Create an application at [discord.com/developers/applications](https://discord.com/developers/applications).
+    2. Under **OAuth2**, copy the **Client ID** and **Client Secret**, and add `http://localhost` under **Redirects**.
+    3. In Mod Settings > **Discord**, fill in **Discord app ID (Client ID)** and **Discord app client secret**.
+    4. Discord shows an "Authorize" prompt for your app: approve it. Live Alerts keeps the sign-in (stored in Windhawk's mod storage on this PC) and refreshes it on its own.
+  - The RPC connection costs one pipe handle and a 64 KB buffer and waits on Discord without polling. Like the other background work it is closed during Deep Sleep and reopened on wake, without a new prompt.
+  - Discord has no RPC event for incoming calls, so the incoming-call pill only appears for apps that send it over the localhost bridge.
+- **Localhost bridge (`Tier3BridgeEnabled`, off by default):** `POST /event` and `ws://127.0.0.1:6469/ws` accept the same JSON events from scripts or other apps. Exoplanetes uses it only as a fallback to `WM_COPYDATA`.
+- **Discord Phoenix location:** found automatically (`%LOCALAPPDATA%\DiscordPhoenix\app\Discord.exe` or a portable copy in `%USERPROFILE%\Apps\DiscordPhoenix\DiscordDevelopment.exe`). Set **Discord Phoenix exe** (`PhoenixPath`) if yours is elsewhere; it's used by **Open Discord** and for the icon.
 
 ---
 

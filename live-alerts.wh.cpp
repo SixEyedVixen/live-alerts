@@ -1,8 +1,8 @@
 // ==WindhawkMod==
 // @id              live-alerts
 // @name            Live Alerts
-// @description     Deeply customizable Windows HUD & alert overlay featuring live media, synced lyrics, ETW game FPS, Discord Phoenix (Sunbird) voice/calls, Exoplanetes achievement alerts, hardware stats, and deep-sleep idle parking.
-// @version         2.3.0
+// @description     Deeply customizable Windows HUD & alert overlay featuring live media, synced lyrics, ETW game FPS, Discord Phoenix DMs, mentions and voice over Discord RPC, Exoplanetes achievement alerts, hardware stats, and deep-sleep idle parking.
+// @version         2.4.0
 // @author          SixEyedVixen
 // @github          https://github.com/SixEyedVixen
 // @include         explorer.exe
@@ -14,7 +14,7 @@
 /*
 # Live Alerts
 
-A deeply customizable, native Direct2D desktop overlay and HUD for Windows, built with zero-polling deep sleep, Windows ETW game FPS telemetry, and modular Discord Phoenix (Sunbird) & desktop integrations.
+A deeply customizable, native Direct2D desktop overlay and HUD for Windows, built with zero-polling deep sleep, Windows ETW game FPS telemetry, and modular Discord Phoenix & desktop integrations.
 
 ---
 
@@ -22,10 +22,10 @@ A deeply customizable, native Direct2D desktop overlay and HUD for Windows, buil
 
 - **True Deep Sleep & Hotkey-Only Mode (`Behavior`):** Optionally starts hidden (`StartHidden`), tears down D2D/GDI bitmaps and trims working set while hidden (`DeepSleepWhenHidden`), suspends background pollers/global hooks (`DisableHooksWhenSleeping`), and wakes cleanly on hotkey (default **Ctrl+Alt+D**) or configured alerts.
 - **Real Game FPS via Windows ETW (`Modules.RealGameFps`):** Tracks live foreground DXGI / D3D9 frame presentation pacing in-process using Windows ETW without RTSS or MSI Afterburner. Only runs while the Game Overlay or Hardware Monitor tab is visible. Requires your Windows account to be in `Performance Log Users` (the mod runs inside explorer.exe, which is never elevated, so running Windhawk as admin does not help). Right-click the island > **Enable real game FPS** to add yourself with one admin prompt, then sign out and back in. **Ctrl+Alt+H** (or right-click > **Hardware monitor**) switches hardware monitoring on or off; off means no CPU/GPU/RAM/FPS sampling at all, and the choice is remembered.
-- **Discord Phoenix (Sunbird) & Desktop (`Discord`):**
+- **Discord Phoenix & Desktop (`Discord`):**
   - **Tier 1 (OS & Window APIs):** `phoenix.exe` / `discord*.exe` voice/mic detection, per-app volume slider & mute (`ISimpleAudioVolume`), configurable Mute/Deafen shortcuts, window-title channel/unread peek, Blurple toast highlight + click-to-focus, and 1-click Webhook send buttons on Clipboard, Quick Lookup, File Tray, and the Discord tab.
-  - **Tier 2 (Local RPC Pipe):** Toggleable Rich Presence (`SET_ACTIVITY`) broadcaster for SMTC playback and Focus Timer over `\\.\pipe\discord-ipc-0..9`.
-  - **Sunbird plugin:** the Live Alerts Bridge plugin for Discord Phoenix sends new DMs, mentions and opt-in role pings to `127.0.0.1:6469`. Mute/Deafen buttons appear while you're in a call and press Discord's own shortcuts in the Discord window, then hand focus back.
+  - **Tier 2 (Local RPC Pipe, `\\.\pipe\discord-ipc-0..9`):** Rich Presence (`SET_ACTIVITY`) for media, the focus timer and games, plus live events once you approve your own Discord app: DM and mention alerts with image previews (`NOTIFICATION_CREATE`), who is in your call and who is talking (`VOICE_STATE_*`, `SPEAKING_*`), and your real mute/deafen state. Mute, Deafen and Leave then set Discord directly. Nothing is injected into Discord.
+  - **Setup:** create an app at discord.com/developers, add `http://localhost` under OAuth2 > Redirects, then put its Client ID and Client Secret in **Discord** settings. Approve the prompt Discord shows once.
 - **Media & Live Synced Lyrics:** Cross-source SMTC playback controls, audio visualizer, optional collapsed lyrics strip, immersive lyrics view, LRCLIB disk cache, and per-output Bluetooth/speaker timing offset.
 - **Hardware & System HUD:** CPU, RAM, GPU, Disk, live network throughput, Windows volume/brightness/battery/Bluetooth/USB/CapsLock/DND status alerts, and hardware mic/camera privacy dots.
 - **Achievement Alerts (`Modules.AchievementAlertsEnabled`):** Native Direct2D achievement unlock and progress popups driven by **Exoplanetes** via deep-sleep-safe `WM_COPYDATA` (`'LAEV'`) or the localhost HTTP/WebSocket bridge (`127.0.0.1:6469`).
@@ -139,12 +139,21 @@ A deeply customizable, native Direct2D desktop overlay and HUD for Windows, buil
   - NotificationHighlight: true
     $name: Highlight Discord alerts
     $description: Blurple alerts; clicking one opens Discord.
-  - Tier3BridgeEnabled: false
-    $name: DM and mention alerts (Sunbird plugin)
-    $description: Needs the Live Alerts Bridge plugin in Discord Phoenix.
+  - RpcEvents: true
+    $name: Live DMs, mentions and voice (Discord RPC)
+    $description: Uses the Discord app ID and client secret below. Discord asks you to approve Live Alerts once. Nothing is injected into Discord.
+  - RpcClientSecret: ""
+    $name: Discord app client secret
+    $description: Developer Portal > your app > OAuth2 > Client Secret. Only used to sign in; stays on this PC.
+  - RpcRedirectUri: "http://localhost"
+    $name: Discord app redirect
+    $description: Add this exact address under OAuth2 > Redirects in the Developer Portal.
+  - Tier3VoiceChannelCard: true
+    $name: Voice channel card
+    $description: Who's in your call, who's talking, and a Leave button.
   - Tier3UnreadMentions: true
     $name: Show message previews
-    $description: Pop new DMs and mentions from the plugin with a preview.
+    $description: Pop new DMs and mentions with a preview.
   - AttachmentPreviews: dm
     $name: Image previews
     $description: Small thumbnails for images and videos in DM and mention alerts. Spoilers are never loaded.
@@ -152,12 +161,15 @@ A deeply customizable, native Direct2D desktop overlay and HUD for Windows, buil
       - 'off': Off
       - dm: DMs only
       - all: Everywhere
+  - Tier3BridgeEnabled: false
+    $name: Localhost bridge
+    $description: Accepts events on 127.0.0.1 (POST /event or WebSocket /ws) from scripts and other apps. Exoplanetes uses it only as a fallback.
   - Tier3BridgePort: 6469
-    $name: Plugin port
-    $description: Leave at 6469 unless you changed it in the plugin.
+    $name: Localhost bridge port
+    $description: Leave at 6469 unless something else uses it.
   - QuickKeybinds: true
     $name: Mute and Deafen buttons
-    $description: Shown while you're in a call. They press Discord's shortcuts below.
+    $description: Shown while you're in a call. With Discord RPC signed in they set Discord directly; otherwise they press Discord's shortcuts below.
   - MuteKeybind: "ctrl+shift+m"
     $name: Mute shortcut
     $description: Must match Discord's Toggle Mute keybind (default ctrl+shift+m).
@@ -181,14 +193,17 @@ A deeply customizable, native Direct2D desktop overlay and HUD for Windows, buil
     $name: Rare means at or below (%)
     $description: Platinum trophies always count (0-100).
   - RichPresenceClientId: ""
-    $name: Rich Presence app ID
-    $description: Optional Discord Developer Portal Client ID. Blank turns Rich Presence off.
+    $name: Discord app ID (Client ID)
+    $description: From the Discord Developer Portal. Used for live DMs/voice and Rich Presence. Blank turns both off.
   - RichPresenceMedia: true
     $name: Rich Presence - share what's playing
   - RichPresenceTimer: true
     $name: Rich Presence - share the focus timer
   - RichPresenceAchievements: true
     $name: Rich Presence - share game and achievements
+  - PhoenixPath: ""
+    $name: Discord Phoenix exe
+    $description: Optional full path, used by Open Discord and for its icon. Blank finds it automatically.
   $name: 3. Discord
 - Modules:
   - NotificationRespectDnD: true
@@ -1314,7 +1329,7 @@ struct Settings {
     bool wakeOnEventsWhenHidden = true;
     bool disableHooksWhenSleeping = true;
 
-    // ── Discord integration (Phoenix via Sunbird & Desktop) ──────────────────
+    // ── Discord integration (Phoenix & Desktop) ──────────────────
     bool discordEnabled = true;
     bool discordDashboardTab = true;
     bool discordActivityTab = true;
@@ -1341,6 +1356,13 @@ struct Settings {
     bool discordTier3IncomingCalls = true;
     bool discordTier3UnreadMentions = true;
     int discordAttachmentPreviews = 1;  // 0 off, 1 DMs only, 2 everywhere
+    // Discord RPC events (DMs, mentions, voice) through the app ID above.
+    bool discordRpcEvents = true;
+    std::wstring discordRpcClientSecret;
+    std::wstring discordRpcRedirectUri = L"http://localhost";
+    std::wstring discordPhoenixPath;    // optional; found automatically when blank
+    // Live DM / voice data can come from RPC or from an external bridge client.
+    bool discordLiveEvents = false;
 };
 
 struct BitmapPixels {
@@ -1584,9 +1606,9 @@ struct DiscordMemberInfo {
     bool deafened = false;
 };
 
-// One recent Discord message (from a Windows toast or the Sunbird bridge),
+// One recent Discord message (from a Windows toast or Discord RPC),
 // shown on the Discord activity tab. Newest first, capped at kMaxDiscordRecent.
-// First attachment of a Discord message, from the Sunbird plugin. Only a small
+// First attachment of a Discord message, from Discord RPC. Only a small
 // server-resized copy is ever downloaded (see FetchDiscordAttachmentThumbAsync).
 struct DiscordAttachment {
     int kind = 0;            // 0 none, 1 image, 2 video, 3 other file
@@ -1618,7 +1640,7 @@ struct DiscordSnapshot {
     int unreadCount = 0;
     std::wstring windowPeek;        // parsed from window title, e.g. "#general | Server"
 
-    // Tier 2 / Tier 3 live state (Sunbird bridge or IPC)
+    // Live state from Discord RPC (or an external bridge client)
     bool tier3Connected = false;
     bool voiceConnected = false;
     std::wstring voiceChannel;
@@ -1627,7 +1649,7 @@ struct DiscordSnapshot {
     bool selfDeaf = false;
     std::vector<DiscordMemberInfo> members;
 
-    // Mute/Deafen as last toggled from the island (Sunbird can't report the
+    // Mute/Deafen as last toggled from the island (without RPC there is no way to read the
     // real state). Cleared once Discord has had no voice audio for a while.
     bool localMute = false;
     bool localDeaf = false;
@@ -1646,7 +1668,7 @@ struct DiscordSnapshot {
     double statusNoticeExpiresAt = 0.0;
 
     // Recent messages for the Discord activity tab, plus the last alert the
-    // Sunbird bridge raised so the matching Windows toast is not shown twice.
+    // live alert raised so the matching Windows toast is not shown twice.
     std::vector<DiscordRecentMessage> recent;
     double lastBridgeAlertAt = 0.0;
     std::wstring lastBridgeAlertAuthor;
@@ -1656,12 +1678,13 @@ struct DiscordSnapshot {
 // always when voice detection is off and there's no way to tell.
 bool DiscordVoiceControlsAvailable(const Settings& settings, const DiscordSnapshot& d) {
     if (!settings.discordQuickKeybinds || !d.running) return false;
-    return !settings.discordVoiceAudioDetect || d.micSessionActive || d.localMute || d.localDeaf;
+    return !settings.discordVoiceAudioDetect || d.micSessionActive || d.localMute || d.localDeaf ||
+           (d.tier3Connected && d.voiceConnected);
 }
 
 // Adds a message to the recent list (caller holds g_stateMutex). Drops an exact
 // repeat seen in the last 15s, because the same message can arrive both as a
-// Windows toast and through the Sunbird bridge.
+// Windows toast and through Discord RPC.
 // Multi-line Discord messages drawn into one-line boxes showed only one of their
 // lines (often the middle one). Joins the lines with " · " instead.
 std::wstring FlattenMessageLines(const std::wstring& s) {
@@ -1701,7 +1724,7 @@ void PushDiscordRecent(DiscordSnapshot& d, std::wstring author, std::wstring cha
         preview.resize(kDiscordPreviewMax);
         preview += L"...";
     }
-    // The same message often arrives twice (Windows toast + Sunbird plugin),
+    // The same message often arrives twice (Windows toast + Discord RPC),
     // sometimes with one copy shorter. Keep one entry, with the longer text.
     for (DiscordRecentMessage& r : d.recent) {
         if (now - r.at >= 15.0) continue;
@@ -2903,7 +2926,7 @@ DiscordHitResult DiscordDashboardHitTest(const MediaContentPoint& pt, const Sett
         return out;
     }
 
-    const bool tier3Voice = settings.discordTier3BridgeEnabled && settings.discordTier3VoiceChannelCard &&
+    const bool tier3Voice = settings.discordLiveEvents && settings.discordTier3VoiceChannelCard &&
                             d.tier3Connected && d.voiceConnected;
     if (tier3Voice && PointInRectF(DiscordLeaveBtnRect(pt.width), pt.x, pt.y, 2.0f)) {
         out.target = DiscordHitTarget::LeaveVoice;
@@ -3884,7 +3907,7 @@ void LoadSettings() {
     }
     next.disableHooksWhenSleeping = Wh_GetIntSetting(L"Behavior.DisableHooksWhenSleeping") != 0;
 
-    // ── Discord (Phoenix via Sunbird & Desktop) ──────────────────────────────
+    // ── Discord (Phoenix & Desktop) ──────────────────────────────
     next.discordEnabled = Wh_GetIntSetting(L"Discord.Enabled") != 0;
     next.discordDashboardTab = Wh_GetIntSetting(L"Discord.DashboardTab") != 0;
     next.discordActivityTab = Wh_GetIntSetting(L"Discord.ActivityTab") != 0;
@@ -3921,6 +3944,17 @@ void LoadSettings() {
         const std::wstring ap = GetStringSettingCopy(L"Discord.AttachmentPreviews");
         next.discordAttachmentPreviews = EqualsNoCase(ap, L"off") ? 0 : (EqualsNoCase(ap, L"all") ? 2 : 1);
     }
+    next.discordRpcEvents = Wh_GetIntSetting(L"Discord.RpcEvents") != 0;
+    next.discordRpcClientSecret = GetStringSettingCopy(L"Discord.RpcClientSecret");
+    next.discordRpcRedirectUri = GetStringSettingCopy(L"Discord.RpcRedirectUri");
+    next.discordPhoenixPath = GetStringSettingCopy(L"Discord.PhoenixPath");
+    for (std::wstring* s : {&next.discordRichPresenceClientId, &next.discordRpcClientSecret,
+                            &next.discordRpcRedirectUri, &next.discordPhoenixPath}) {
+        const size_t a = s->find_first_not_of(L" \t\r\n\"");
+        *s = (a == std::wstring::npos) ? std::wstring() : s->substr(a, s->find_last_not_of(L" \t\r\n\"") - a + 1);
+    }
+    next.discordLiveEvents = next.discordTier3BridgeEnabled ||
+                             (next.discordRpcEvents && !next.discordRichPresenceClientId.empty());
     next.tintOpacity = Clamp(Wh_GetIntSetting(L"Themes.TintIntensity") / 100.0f, 0.0f, 1.0f);
     const int settingOpacity = Wh_GetIntSetting(L"Themes.PillOpacity");
     const int localOpacity = Wh_GetIntValue(L"PillOpacityOverride", -1);
@@ -5715,8 +5749,8 @@ bool IsForegroundAppAGame(const Settings& settings, const std::wstring& gameName
         L"explorer.exe", L"chrome.exe", L"msedge.exe", L"firefox.exe", L"brave.exe",
         L"opera.exe", L"opera_gx.exe", L"vivaldi.exe", L"arc.exe", L"zen.exe",
         L"librewolf.exe", L"waterfox.exe", L"thorium.exe", L"floorp.exe",
-        L"discord.exe", L"discordptb.exe", L"discordcanary.exe", L"phoenix.exe",
-        L"sunbird.exe", L"vlc.exe", L"mpv.exe", L"mpc-hc64.exe", L"mpc-be64.exe",
+        L"discord.exe", L"discordptb.exe", L"discordcanary.exe", L"discorddevelopment.exe",
+        L"phoenix.exe", L"sunbird.exe", L"vlc.exe", L"mpv.exe", L"mpc-hc64.exe", L"mpc-be64.exe",
         L"potplayermini64.exe", L"wmplayer.exe", L"spotify.exe", L"music.ui.exe",
         L"video.ui.exe", L"microsoft.media.player.exe", L"photos.exe", L"plex.exe",
         L"code.exe", L"codium.exe", L"vscodium.exe", L"cursor.exe", L"windsurf.exe",
@@ -6124,6 +6158,30 @@ PixelsRef FindAppIconByName(const std::wstring& appName, UINT size) {
     return pixels;
 }
 
+// Where Discord Phoenix may be installed, best guess first: the path from
+// settings, the installer's location, then a portable copy under
+// %USERPROFILE%\Apps\DiscordPhoenix. Only existing files are returned.
+std::vector<std::wstring> PhoenixExeCandidates() {
+    std::vector<std::wstring> out;
+    auto add = [&](const std::wstring& p) {
+        if (!p.empty() && GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES &&
+            std::find(out.begin(), out.end(), p) == out.end()) {
+            out.push_back(p);
+        }
+    };
+    add(GetSettingsCopy().discordPhoenixPath);
+    wchar_t buf[MAX_PATH] = {};
+    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, buf))) {
+        add(std::wstring(buf) + L"\\DiscordPhoenix\\app\\Discord.exe");
+        add(std::wstring(buf) + L"\\DiscordPhoenix\\DiscordDevelopment.exe");
+    }
+    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_PROFILE, nullptr, 0, buf))) {
+        add(std::wstring(buf) + L"\\Apps\\DiscordPhoenix\\DiscordDevelopment.exe");
+        add(std::wstring(buf) + L"\\Apps\\DiscordPhoenix\\Discord.exe");
+    }
+    return out;
+}
+
 // Discord / Discord Phoenix icon straight from the installed exe. The toast
 // logo Windows hands us for Phoenix (and the window lookup while it sits in the
 // tray) is often missing or the generic app icon. Only successes are cached,
@@ -6141,13 +6199,14 @@ PixelsRef FindDiscordAppIcon(bool phoenix, UINT size) {
     wchar_t localApp[MAX_PATH] = {};
     if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, localApp))) {
         const std::wstring base(localApp);
-        const std::wstring phoenixExe = base + L"\\DiscordPhoenix\\app\\Discord.exe";
-        const std::wstring sunbirdExe = base + L"\\Sunbird\\sunbird.exe";
         const std::wstring stockExe = base + L"\\Discord\\Update.exe";
+        const std::vector<std::wstring> phoenixExes = PhoenixExeCandidates();
         if (phoenix) {
-            exes = {phoenixExe, sunbirdExe, stockExe};
+            exes = phoenixExes;
+            exes.push_back(stockExe);
         } else {
-            exes = {stockExe, phoenixExe};
+            exes = {stockExe};
+            exes.insert(exes.end(), phoenixExes.begin(), phoenixExes.end());
         }
     }
 
@@ -7251,7 +7310,8 @@ DWORD WINAPI NotificationThreadProc(void*) {
                             if (fgPid && ProcessImageNameForPid(fgPid, &fgExe)) {
                                 const std::wstring b = ToLowerCopy(BaseNameFromPath(fgExe));
                                 discordForeground = b == L"discord.exe" || b == L"discordptb.exe" ||
-                                                    b == L"discordcanary.exe" || b == L"phoenix.exe";
+                                                    b == L"discordcanary.exe" || b == L"discorddevelopment.exe" ||
+                                                    b == L"phoenix.exe";
                             }
                         }
                         NotificationSnapshot toShow;
@@ -7272,7 +7332,7 @@ DWORD WINAPI NotificationThreadProc(void*) {
                                     }
                                     PushDiscordRecent(g_state.discord, author, channel, sn.body, nowSec);
                                     g_layoutDirty = true;
-                                    // Already announced by the Sunbird bridge a moment ago.
+                                    // Already announced by Discord RPC a moment ago.
                                     const DiscordSnapshot& dd = g_state.discord;
                                     if (nowSec - dd.lastBridgeAlertAt < 8.0 &&
                                         !dd.lastBridgeAlertAuthor.empty() &&
@@ -12355,7 +12415,7 @@ bool AdvanceAchievementAfterDismissOrExpiry(double now, bool alertsEnabled) {
     return true;
 }
 
-// ── Discord Integration (Tier 1 OS APIs, Tier 2 IPC, Tier 3 Sunbird Bridge) ─
+// ── Discord Integration (Tier 1 OS APIs, Tier 2 RPC, Tier 3 Localhost Bridge) ─
 namespace DiscordModule {
 
 std::atomic<bool> g_forceRefresh{true};
@@ -12559,7 +12619,7 @@ BOOL CALLBACK FindDiscordWindowProc(HWND hwnd, LPARAM lParam) {
         res->bestHwnd = hwnd;
         res->isPhoenix = phoenix;
         res->title = buf;
-        if (phoenix) return FALSE;  // Sunbird Phoenix takes priority
+        if (phoenix) return FALSE;  // Phoenix takes priority
     }
     return TRUE;
 }
@@ -12895,14 +12955,11 @@ void FocusOrLaunchDiscord() {
 
     wchar_t localApp[MAX_PATH] = {};
     if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, localApp))) {
-        const std::wstring phoenixExe = std::wstring(localApp) + L"\\DiscordPhoenix\\app\\Discord.exe";
-        if (GetFileAttributesW(phoenixExe.c_str()) != INVALID_FILE_ATTRIBUTES) {
-            ShellExecuteW(nullptr, L"open", phoenixExe.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-            return;
-        }
-        const std::wstring sunbirdExe = std::wstring(localApp) + L"\\Sunbird\\sunbird.exe";
-        if (GetFileAttributesW(sunbirdExe.c_str()) != INVALID_FILE_ATTRIBUTES) {
-            ShellExecuteW(nullptr, L"open", sunbirdExe.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        const std::vector<std::wstring> phoenixExes = PhoenixExeCandidates();
+        if (!phoenixExes.empty()) {
+            const std::wstring& exe = phoenixExes.front();
+            const std::wstring dir = exe.substr(0, exe.find_last_of(L"\\/"));
+            ShellExecuteW(nullptr, L"open", exe.c_str(), nullptr, dir.c_str(), SW_SHOWNORMAL);
             return;
         }
         const std::wstring discordUpdate = std::wstring(localApp) + L"\\Discord\\Update.exe";
@@ -12965,6 +13022,19 @@ bool SendKeybindCombo(const std::wstring& combo) {
     return SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT)) > 0;
 }
 
+// Set by the Discord RPC client once Discord granted voice control; the island's
+// Mute / Deafen / Leave buttons then go through RPC instead of keybinds.
+std::atomic<bool> g_rpcVoiceReady{false};
+std::atomic<int> g_rpcVoiceRequest{0};
+enum : int { kRpcToggleMute = 1, kRpcToggleDeaf = 2, kRpcLeaveVoice = 4 };
+
+bool RequestRpcVoiceAction(int action) {
+    if (!g_rpcVoiceReady.load(std::memory_order_acquire)) return false;
+    g_rpcVoiceRequest.fetch_or(action, std::memory_order_acq_rel);
+    if (g_discordWakeEvent) SetEvent(g_discordWakeEvent);
+    return true;
+}
+
 void QueueBridgeCommand(const std::string& jsonCmd) {
     {
         std::lock_guard lock(g_cmdMutex);
@@ -12978,7 +13048,7 @@ void QueueBridgeCommand(const std::string& jsonCmd) {
 }
 
 // Sends a Discord shortcut so it lands in Discord. Discord's own Ctrl+Shift+M /
-// Ctrl+Shift+D only work while its window has focus, and Sunbird gives plugins
+// Ctrl+Shift+D only work while its window has focus, and without Discord RPC there is
 // no voice API, so: focus the Discord window for a moment, send the keys, then
 // hand focus back. If Discord is closed to the tray the keys are sent as-is,
 // which works when they are set as global keybinds in Discord.
@@ -13037,6 +13107,7 @@ void RunDiscordKeybindAsync(std::wstring combo) {
 }
 
 void TriggerMuteAction(const Settings& settings) {
+    if (RequestRpcVoiceAction(kRpcToggleMute)) return;
     {
         std::lock_guard lock(g_stateMutex);
         DiscordSnapshot& d = g_state.discord;
@@ -13053,6 +13124,7 @@ void TriggerMuteAction(const Settings& settings) {
 }
 
 void TriggerDeafenAction(const Settings& settings) {
+    if (RequestRpcVoiceAction(kRpcToggleDeaf)) return;
     {
         std::lock_guard lock(g_stateMutex);
         g_state.discord.localDeaf = !g_state.discord.localDeaf;
@@ -13227,7 +13299,7 @@ void HandleBridgePayload(const std::string& json) {
     // Loaded once, outside the state lock (icon lookup touches the shell).
     PixelsRef discordIcon;
     if (type == L"unread") {
-        // Sunbird plugins only run inside Discord Phoenix.
+        // Live DM alerts come from Discord Phoenix.
         discordIcon = FindDiscordAppIcon(true, 64);
     }
 
@@ -13643,6 +13715,1009 @@ class IpcPresenceClient {
     uint64_t nonce_ = 0;
 };
 
+// ── Tier 2b: Discord RPC events (DMs, mentions, voice) ───────────────────────
+// The same local pipe Rich Presence uses can also push events once you approve
+// the app in Discord: NOTIFICATION_CREATE for DMs and mentions, VOICE_* and
+// SPEAKING_* for the call you are in, VOICE_SETTINGS_UPDATE for your real
+// mute/deafen state. This replaces the old Sunbird plugin, so nothing has to be
+// injected into Discord. Cost: one pipe handle and a 64 KB read buffer; the
+// Discord thread sleeps on the read event, nothing polls.
+
+// Small JSON reader for RPC frames. The Extract* helpers above find the first
+// matching key anywhere in a blob, which is not enough for nested RPC payloads
+// (message.author.id vs data.user.id).
+namespace MiniJson {
+struct Value {
+    enum class Type : uint8_t { Null, Bool, Number, String, Array, Object };
+    Type type = Type::Null;
+    bool b = false;
+    double num = 0.0;
+    std::string str;  // UTF-8, unescaped
+    std::vector<Value> arr;
+    std::vector<std::pair<std::string, Value>> obj;
+
+    bool IsObject() const { return type == Type::Object; }
+    bool IsArray() const { return type == Type::Array; }
+    bool IsNull() const { return type == Type::Null; }
+    const Value* Get(const char* key) const {
+        if (type != Type::Object) return nullptr;
+        for (const auto& kv : obj) {
+            if (kv.first == key) return &kv.second;
+        }
+        return nullptr;
+    }
+    std::string Str(const char* key) const {
+        const Value* v = Get(key);
+        if (!v) return std::string();
+        if (v->type == Type::String) return v->str;
+        if (v->type == Type::Number) {
+            char buf[32] = {};
+            sprintf_s(buf, "%.0f", v->num);
+            return buf;
+        }
+        return std::string();
+    }
+    bool Bool(const char* key, bool def = false) const {
+        const Value* v = Get(key);
+        return (v && v->type == Type::Bool) ? v->b : def;
+    }
+    double Num(const char* key, double def = 0.0) const {
+        const Value* v = Get(key);
+        return (v && v->type == Type::Number) ? v->num : def;
+    }
+};
+
+class Parser {
+   public:
+    explicit Parser(const std::string& s) : s_(s) {}
+    bool Parse(Value* out) {
+        SkipWs();
+        if (!ParseValue(out, 0)) return false;
+        SkipWs();
+        return pos_ == s_.size();
+    }
+
+   private:
+    void SkipWs() {
+        while (pos_ < s_.size() && (s_[pos_] == ' ' || s_[pos_] == '\t' || s_[pos_] == '\r' || s_[pos_] == '\n')) ++pos_;
+    }
+    bool Lit(const char* lit) {
+        const size_t n = strlen(lit);
+        if (s_.compare(pos_, n, lit) != 0) return false;
+        pos_ += n;
+        return true;
+    }
+    static void AppendUtf8(std::string* out, uint32_t cp) {
+        if (cp < 0x80) {
+            out->push_back(static_cast<char>(cp));
+        } else if (cp < 0x800) {
+            out->push_back(static_cast<char>(0xC0 | (cp >> 6)));
+            out->push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else if (cp < 0x10000) {
+            out->push_back(static_cast<char>(0xE0 | (cp >> 12)));
+            out->push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            out->push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        } else {
+            out->push_back(static_cast<char>(0xF0 | (cp >> 18)));
+            out->push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+            out->push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            out->push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        }
+    }
+    bool Hex4(uint32_t* out) {
+        if (pos_ + 4 > s_.size()) return false;
+        uint32_t v = 0;
+        for (int i = 0; i < 4; ++i) {
+            const char c = s_[pos_ + i];
+            v <<= 4;
+            if (c >= '0' && c <= '9') v |= static_cast<uint32_t>(c - '0');
+            else if (c >= 'a' && c <= 'f') v |= static_cast<uint32_t>(c - 'a' + 10);
+            else if (c >= 'A' && c <= 'F') v |= static_cast<uint32_t>(c - 'A' + 10);
+            else return false;
+        }
+        pos_ += 4;
+        *out = v;
+        return true;
+    }
+    bool ParseString(std::string* out) {
+        if (pos_ >= s_.size() || s_[pos_] != '"') return false;
+        ++pos_;
+        while (pos_ < s_.size()) {
+            const char c = s_[pos_++];
+            if (c == '"') return true;
+            if (c != '\\') {
+                out->push_back(c);
+                continue;
+            }
+            if (pos_ >= s_.size()) return false;
+            const char e = s_[pos_++];
+            switch (e) {
+                case '"': out->push_back('"'); break;
+                case '\\': out->push_back('\\'); break;
+                case '/': out->push_back('/'); break;
+                case 'b': out->push_back('\b'); break;
+                case 'f': out->push_back('\f'); break;
+                case 'n': out->push_back('\n'); break;
+                case 'r': out->push_back('\r'); break;
+                case 't': out->push_back('\t'); break;
+                case 'u': {
+                    uint32_t cp = 0;
+                    if (!Hex4(&cp)) return false;
+                    if (cp >= 0xD800 && cp <= 0xDBFF && pos_ + 6 <= s_.size() &&
+                        s_[pos_] == '\\' && s_[pos_ + 1] == 'u') {
+                        pos_ += 2;
+                        uint32_t lo = 0;
+                        if (!Hex4(&lo)) return false;
+                        if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                            cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                        } else {
+                            AppendUtf8(out, 0xFFFD);
+                            cp = lo;
+                        }
+                    }
+                    AppendUtf8(out, cp);
+                    break;
+                }
+                default: return false;
+            }
+        }
+        return false;
+    }
+    bool ParseValue(Value* v, int depth) {
+        if (depth > 64 || pos_ >= s_.size()) return false;
+        const char c = s_[pos_];
+        if (c == '{') {
+            v->type = Value::Type::Object;
+            ++pos_;
+            SkipWs();
+            if (pos_ < s_.size() && s_[pos_] == '}') { ++pos_; return true; }
+            for (;;) {
+                SkipWs();
+                std::string key;
+                if (!ParseString(&key)) return false;
+                SkipWs();
+                if (pos_ >= s_.size() || s_[pos_] != ':') return false;
+                ++pos_;
+                SkipWs();
+                Value child;
+                if (!ParseValue(&child, depth + 1)) return false;
+                v->obj.emplace_back(std::move(key), std::move(child));
+                SkipWs();
+                if (pos_ < s_.size() && s_[pos_] == ',') { ++pos_; continue; }
+                if (pos_ < s_.size() && s_[pos_] == '}') { ++pos_; return true; }
+                return false;
+            }
+        }
+        if (c == '[') {
+            v->type = Value::Type::Array;
+            ++pos_;
+            SkipWs();
+            if (pos_ < s_.size() && s_[pos_] == ']') { ++pos_; return true; }
+            for (;;) {
+                SkipWs();
+                Value child;
+                if (!ParseValue(&child, depth + 1)) return false;
+                v->arr.push_back(std::move(child));
+                SkipWs();
+                if (pos_ < s_.size() && s_[pos_] == ',') { ++pos_; continue; }
+                if (pos_ < s_.size() && s_[pos_] == ']') { ++pos_; return true; }
+                return false;
+            }
+        }
+        if (c == '"') {
+            v->type = Value::Type::String;
+            return ParseString(&v->str);
+        }
+        if (Lit("true")) { v->type = Value::Type::Bool; v->b = true; return true; }
+        if (Lit("false")) { v->type = Value::Type::Bool; v->b = false; return true; }
+        if (Lit("null")) { v->type = Value::Type::Null; return true; }
+        if (c == '-' || (c >= '0' && c <= '9')) {
+            const char* begin = s_.c_str() + pos_;
+            char* end = nullptr;
+            v->type = Value::Type::Number;
+            v->num = strtod(begin, &end);
+            if (end == begin) return false;
+            pos_ += static_cast<size_t>(end - begin);
+            return true;
+        }
+        return false;
+    }
+
+    const std::string& s_;
+    size_t pos_ = 0;
+};
+
+inline bool Parse(const std::string& text, Value* out) {
+    Parser p(text);
+    return p.Parse(out);
+}
+}  // namespace MiniJson
+
+std::string UrlEncodeForm(const std::string& s) {
+    static const char* hex = "0123456789ABCDEF";
+    std::string out;
+    out.reserve(s.size() * 3);
+    for (unsigned char c : s) {
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+            c == '-' || c == '_' || c == '.' || c == '~') {
+            out.push_back(static_cast<char>(c));
+        } else {
+            out.push_back('%');
+            out.push_back(hex[c >> 4]);
+            out.push_back(hex[c & 0x0F]);
+        }
+    }
+    return out;
+}
+
+// POST application/x-www-form-urlencoded over HTTPS. Used only for the OAuth2
+// token exchange (once at sign-in, then about once a week to refresh).
+HttpResult HttpsPostForm(const wchar_t* host, const wchar_t* path, const std::string& body) {
+    HttpResult result;
+    HINTERNET hSession = WinHttpOpen(L"LiveAlerts/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!hSession) return result;
+    WinHttpSetTimeouts(hSession, 8000, 8000, 10000, 15000);
+    if (HINTERNET hConnect = WinHttpConnect(hSession, host, INTERNET_DEFAULT_HTTPS_PORT, 0)) {
+        if (HINTERNET hRequest = WinHttpOpenRequest(hConnect, L"POST", path, nullptr, WINHTTP_NO_REFERER,
+                                                    WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)) {
+            const wchar_t* headers = L"Content-Type: application/x-www-form-urlencoded\r\n";
+            if (WinHttpSendRequest(hRequest, headers, static_cast<DWORD>(-1L),
+                                   const_cast<char*>(body.data()), static_cast<DWORD>(body.size()),
+                                   static_cast<DWORD>(body.size()), 0) &&
+                WinHttpReceiveResponse(hRequest, nullptr)) {
+                DWORD status = 0;
+                DWORD statusSize = sizeof(status);
+                if (WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                                        WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize,
+                                        WINHTTP_NO_HEADER_INDEX)) {
+                    bool readOk = true;
+                    for (;;) {
+                        DWORD size = 0;
+                        if (!WinHttpQueryDataAvailable(hRequest, &size)) { readOk = false; break; }
+                        if (size == 0) break;
+                        std::vector<char> buffer(size);
+                        DWORD got = 0;
+                        if (!WinHttpReadData(hRequest, buffer.data(), size, &got)) { readOk = false; break; }
+                        result.body.append(buffer.data(), got);
+                        if (result.body.size() > 256 * 1024) { readOk = false; break; }
+                    }
+                    result.ok = readOk;
+                    result.status = status;
+                }
+            }
+            WinHttpCloseHandle(hRequest);
+        }
+        WinHttpCloseHandle(hConnect);
+    }
+    WinHttpCloseHandle(hSession);
+    return result;
+}
+
+class RpcEventClient {
+   public:
+    RpcEventClient() {
+        readOv_.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        writeOv_.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    }
+    ~RpcEventClient() {
+        Disconnect();
+        if (readOv_.hEvent) CloseHandle(readOv_.hEvent);
+        if (writeOv_.hEvent) CloseHandle(writeOv_.hEvent);
+    }
+    RpcEventClient(const RpcEventClient&) = delete;
+    RpcEventClient& operator=(const RpcEventClient&) = delete;
+
+    // Signaled when Discord sends something; the Discord thread waits on it.
+    HANDLE WaitHandle() const {
+        return (pipe_ != INVALID_HANDLE_VALUE && readPending_) ? readOv_.hEvent : nullptr;
+    }
+
+    void Disconnect() {
+        if (pipe_ != INVALID_HANDLE_VALUE) {
+            CancelIoEx(pipe_, nullptr);
+            if (readPending_) {
+                DWORD n = 0;
+                GetOverlappedResult(pipe_, &readOv_, &n, TRUE);
+            }
+            CloseHandle(pipe_);
+            pipe_ = INVALID_HANDLE_VALUE;
+        }
+        readPending_ = false;
+        std::string().swap(acc_);
+        std::vector<char>().swap(readBuf_);  // nothing held while disconnected
+        pending_.clear();
+        authed_ = false;
+        voiceChannelId_.clear();
+        voiceMembers_.clear();
+        unreadByChannel_.clear();
+        g_rpcVoiceReady.store(false, std::memory_order_release);
+        g_rpcVoiceRequest.store(0, std::memory_order_release);
+        if (publishedConnected_) {
+            publishedConnected_ = false;
+            std::lock_guard lock(g_stateMutex);
+            DiscordSnapshot& d = g_state.discord;
+            d.tier3Connected = false;
+            d.voiceConnected = false;
+            d.voiceChannel.clear();
+            d.voiceGuild.clear();
+            d.members.clear();
+            g_layoutDirty = true;
+        }
+    }
+
+    void Sync(const Settings& settings, double now) {
+        const bool want = settings.discordEnabled && settings.discordRpcEvents &&
+                          !settings.discordRichPresenceClientId.empty();
+        if (!want) {
+            Disconnect();
+            return;
+        }
+        // A changed app ID / secret / redirect is a fresh start, including a
+        // new chance to ask for approval.
+        const std::wstring configKey = settings.discordRichPresenceClientId + L"|" +
+                                       settings.discordRpcClientSecret + L"|" +
+                                       settings.discordRpcRedirectUri;
+        if (configKey != configKey_) {
+            Disconnect();
+            configKey_ = configKey;
+            clientId_ = WideToUtf8(settings.discordRichPresenceClientId);
+            secret_ = WideToUtf8(settings.discordRpcClientSecret);
+            redirect_ = WideToUtf8(settings.discordRpcRedirectUri);
+            authorizeAsked_ = false;
+            authBlocked_ = false;
+            nextConnectAt_ = 0.0;
+        }
+
+        if (pipe_ == INVALID_HANDLE_VALUE) {
+            if (now < nextConnectAt_) return;
+            bool running = false;
+            {
+                std::lock_guard lock(g_stateMutex);
+                running = g_state.discord.running;
+            }
+            if (!Connect()) {
+                nextConnectAt_ = now + (running ? 10.0 : 30.0);
+                return;
+            }
+        }
+
+        Pump();
+        if (pipe_ == INVALID_HANDLE_VALUE) {
+            if (nextConnectAt_ < now + 10.0) nextConnectAt_ = now + 10.0;
+            return;
+        }
+
+        if (authed_) {
+            RunVoiceRequests();
+            ClearUnreadIfDiscordInFront(now);
+        }
+    }
+
+   private:
+    enum class Req { Authorize, Authenticate, GetSelectedVoice, GetChannel, GetGuild, GetVoiceSettings, Other };
+
+    // ── pipe I/O ────────────────────────────────────────────────────────────
+    bool Connect() {
+        for (int i = 0; i < 10; ++i) {
+            wchar_t path[64] = {};
+            swprintf_s(path, L"\\\\.\\pipe\\discord-ipc-%d", i);
+            HANDLE h = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                                   FILE_FLAG_OVERLAPPED, nullptr);
+            if (h == INVALID_HANDLE_VALUE) continue;
+            pipe_ = h;
+            readBuf_.assign(64 * 1024, 0);
+            if (!WriteFrame(0, "{\"v\":1,\"client_id\":\"" + JsonEscapeUtf8(clientId_) + "\"}") ||
+                !IssueRead()) {
+                Disconnect();
+                continue;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    bool IssueRead() {
+        ResetEvent(readOv_.hEvent);
+        HANDLE ev = readOv_.hEvent;
+        ZeroMemory(&readOv_, sizeof(readOv_));
+        readOv_.hEvent = ev;
+        if (!ReadFile(pipe_, readBuf_.data(), static_cast<DWORD>(readBuf_.size()), nullptr, &readOv_)) {
+            const DWORD err = GetLastError();
+            if (err != ERROR_IO_PENDING && err != ERROR_MORE_DATA) return false;
+        }
+        readPending_ = true;
+        return true;
+    }
+
+    void Pump() {
+        while (pipe_ != INVALID_HANDLE_VALUE && readPending_) {
+            DWORD n = 0;
+            if (!GetOverlappedResult(pipe_, &readOv_, &n, FALSE)) {
+                const DWORD err = GetLastError();
+                if (err == ERROR_IO_INCOMPLETE) return;
+                if (err != ERROR_MORE_DATA) {
+                    Wh_Log(L"Discord RPC: pipe closed (%lu)", err);
+                    Disconnect();
+                    return;
+                }
+            }
+            readPending_ = false;
+            acc_.append(readBuf_.data(), n);
+            if (acc_.size() > 4u * 1024u * 1024u) {  // a frame this big is not Discord
+                Disconnect();
+                return;
+            }
+            ParseFrames();
+            if (pipe_ == INVALID_HANDLE_VALUE) return;
+            if (!IssueRead()) {
+                Disconnect();
+                return;
+            }
+        }
+    }
+
+    bool WriteFrame(uint32_t op, const std::string& json) {
+        if (pipe_ == INVALID_HANDLE_VALUE) return false;
+        std::string buf(8 + json.size(), '\0');
+        const uint32_t len = static_cast<uint32_t>(json.size());
+        memcpy(buf.data(), &op, 4);
+        memcpy(buf.data() + 4, &len, 4);
+        memcpy(buf.data() + 8, json.data(), json.size());
+        ResetEvent(writeOv_.hEvent);
+        HANDLE ev = writeOv_.hEvent;
+        ZeroMemory(&writeOv_, sizeof(writeOv_));
+        writeOv_.hEvent = ev;
+        DWORD written = 0;
+        if (!WriteFile(pipe_, buf.data(), static_cast<DWORD>(buf.size()), nullptr, &writeOv_)) {
+            if (GetLastError() != ERROR_IO_PENDING) return false;
+            if (WaitForSingleObject(writeOv_.hEvent, 2000) != WAIT_OBJECT_0) {
+                CancelIoEx(pipe_, &writeOv_);
+                GetOverlappedResult(pipe_, &writeOv_, &written, TRUE);
+                return false;
+            }
+        }
+        return GetOverlappedResult(pipe_, &writeOv_, &written, TRUE) && written == buf.size();
+    }
+
+    void ParseFrames() {
+        while (acc_.size() >= 8 && pipe_ != INVALID_HANDLE_VALUE) {
+            uint32_t op = 0, len = 0;
+            memcpy(&op, acc_.data(), 4);
+            memcpy(&len, acc_.data() + 4, 4);
+            if (len > 4u * 1024u * 1024u) {
+                Disconnect();
+                return;
+            }
+            if (acc_.size() < 8 + static_cast<size_t>(len)) return;
+            std::string payload = acc_.substr(8, len);
+            acc_.erase(0, 8 + static_cast<size_t>(len));
+            HandleFrame(op, payload);
+        }
+    }
+
+    bool Send(const char* cmd, const std::string& argsJson, Req kind, const char* evt = nullptr) {
+        const std::string nonce = "la-" + std::to_string(++nonce_);
+        std::string msg = std::string("{\"cmd\":\"") + cmd + "\",\"args\":" + argsJson;
+        if (evt) msg += std::string(",\"evt\":\"") + evt + "\"";
+        msg += ",\"nonce\":\"" + nonce + "\"}";
+        if (!WriteFrame(1, msg)) {
+            Disconnect();
+            return false;
+        }
+        if (pending_.size() > 64) pending_.clear();
+        pending_[nonce] = kind;
+        return true;
+    }
+
+    void Subscribe(const char* evt, const std::string& argsJson = "{}") {
+        Send("SUBSCRIBE", argsJson, Req::Other, evt);
+    }
+    void Unsubscribe(const char* evt, const std::string& argsJson) {
+        Send("UNSUBSCRIBE", argsJson, Req::Other, evt);
+    }
+
+    // ── protocol ────────────────────────────────────────────────────────────
+    void HandleFrame(uint32_t op, const std::string& payload) {
+        if (op == 3) {  // PING
+            WriteFrame(4, payload);
+            return;
+        }
+        MiniJson::Value msg;
+        if (!MiniJson::Parse(payload, &msg) || !msg.IsObject()) return;
+        if (op == 2) {  // CLOSE
+            const int code = static_cast<int>(msg.Num("code"));
+            Wh_Log(L"Discord RPC: closed by Discord (%d %s)", code, Utf8ToWide(msg.Str("message")).c_str());
+            if (code == 4000) {
+                Notice(L"Discord rejected the app ID in Live Alerts settings");
+                nextConnectAt_ = NowSeconds() + 300.0;
+            }
+            Disconnect();
+            return;
+        }
+        if (op != 1) return;
+
+        const std::string cmd = msg.Str("cmd");
+        const std::string evt = msg.Str("evt");
+        const MiniJson::Value* data = msg.Get("data");
+        static const MiniJson::Value kEmpty;
+        const MiniJson::Value& d = data ? *data : kEmpty;
+
+        if (cmd == "DISPATCH") {
+            if (evt == "READY") {
+                OnReady();
+            } else if (evt == "NOTIFICATION_CREATE") {
+                OnNotification(d);
+            } else if (evt == "VOICE_CHANNEL_SELECT") {
+                OnVoiceChannelSelect(d.Str("channel_id"));
+            } else if (evt == "VOICE_STATE_CREATE" || evt == "VOICE_STATE_UPDATE") {
+                UpsertMember(d);
+                PublishVoice();
+            } else if (evt == "VOICE_STATE_DELETE") {
+                const MiniJson::Value* user = d.Get("user");
+                const std::string id = user ? user->Str("id") : std::string();
+                std::erase_if(voiceMembers_, [&](const Member& m) { return m.id == id; });
+                PublishVoice();
+            } else if (evt == "SPEAKING_START" || evt == "SPEAKING_STOP") {
+                const std::string id = d.Str("user_id");
+                for (Member& m : voiceMembers_) {
+                    if (m.id == id) m.speaking = (evt == "SPEAKING_START");
+                }
+                PublishVoice();
+            } else if (evt == "VOICE_SETTINGS_UPDATE") {
+                OnVoiceSettings(d);
+            }
+            return;
+        }
+
+        Req kind = Req::Other;
+        const std::string nonce = msg.Str("nonce");
+        if (auto it = pending_.find(nonce); it != pending_.end()) {
+            kind = it->second;
+            pending_.erase(it);
+        }
+        const bool isError = (evt == "ERROR");
+        if (isError) {
+            Wh_Log(L"Discord RPC: %s failed (%d %s)", Utf8ToWide(cmd).c_str(), static_cast<int>(d.Num("code")),
+                   Utf8ToWide(d.Str("message")).c_str());
+        }
+
+        switch (kind) {
+            case Req::Authorize:
+                if (isError) {
+                    Notice(L"Discord sign-in for Live Alerts was cancelled");
+                    authBlocked_ = true;
+                } else {
+                    ExchangeToken("authorization_code", d.Str("code"));
+                }
+                break;
+            case Req::Authenticate:
+                if (isError) {
+                    Wh_SetStringValue(L"DiscordRpcAccessToken", L"");
+                    if (!TryRefresh()) StartAuthorize();
+                } else {
+                    OnAuthenticated(d);
+                }
+                break;
+            case Req::GetSelectedVoice:
+            case Req::GetChannel:
+                if (!isError) OnChannel(d);
+                break;
+            case Req::GetGuild:
+                if (!isError && d.IsObject()) {
+                    guildNames_[d.Str("id")] = d.Str("name");
+                    PublishVoice();
+                }
+                break;
+            case Req::GetVoiceSettings:
+                if (!isError) OnVoiceSettings(d);
+                break;
+            case Req::Other:
+                break;
+        }
+    }
+
+    void OnReady() {
+        // Tokens belong to one app; a different app ID means signing in again.
+        if (ReadValue(L"DiscordRpcTokenApp") != clientId_) {
+            Wh_SetStringValue(L"DiscordRpcAccessToken", L"");
+            Wh_SetStringValue(L"DiscordRpcRefreshToken", L"");
+        }
+        const std::string access = ReadValue(L"DiscordRpcAccessToken");
+        const double expires = atof(ReadValue(L"DiscordRpcTokenExpires").c_str());
+        const double unixNow = static_cast<double>(std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count());
+        if (!access.empty() && expires > unixNow + 60.0) {
+            Send("AUTHENTICATE", "{\"access_token\":\"" + JsonEscapeUtf8(access) + "\"}", Req::Authenticate);
+            return;
+        }
+        if (!TryRefresh()) StartAuthorize();
+    }
+
+    void StartAuthorize() {
+        if (authBlocked_ || authorizeAsked_) return;
+        if (secret_.empty()) {
+            Notice(L"Add your Discord app's client secret in Live Alerts settings");
+            authBlocked_ = true;
+            return;
+        }
+        // Asked once per run (or settings change) so a "Cancel" is respected.
+        authorizeAsked_ = true;
+        Send("AUTHORIZE",
+             "{\"client_id\":\"" + JsonEscapeUtf8(clientId_) +
+                 "\",\"scopes\":[\"rpc\",\"rpc.notifications.read\",\"rpc.voice.read\",\"rpc.voice.write\"]}",
+             Req::Authorize);
+        Notice(L"Approve Live Alerts in Discord");
+    }
+
+    bool TryRefresh() {
+        const std::string refresh = ReadValue(L"DiscordRpcRefreshToken");
+        if (refresh.empty() || secret_.empty()) return false;
+        return ExchangeToken("refresh_token", refresh);
+    }
+
+    // Runs on the Discord thread; takes a moment once at sign-in and about
+    // once a week to refresh.
+    bool ExchangeToken(const char* grant, const std::string& value) {
+        if (value.empty()) return false;
+        std::string body = std::string("grant_type=") + grant + "&client_id=" + UrlEncodeForm(clientId_) +
+                           "&client_secret=" + UrlEncodeForm(secret_);
+        if (strcmp(grant, "authorization_code") == 0) {
+            body += "&code=" + UrlEncodeForm(value);
+            if (!redirect_.empty()) body += "&redirect_uri=" + UrlEncodeForm(redirect_);
+        } else {
+            body += "&refresh_token=" + UrlEncodeForm(value);
+        }
+        const HttpResult res = HttpsPostForm(L"discord.com", L"/api/v10/oauth2/token", body);
+        MiniJson::Value tok;
+        const bool parsed = res.ok && MiniJson::Parse(res.body, &tok) && tok.IsObject();
+        const std::string access = parsed ? tok.Str("access_token") : std::string();
+        if (res.status != 200 || access.empty()) {
+            const std::string err = parsed ? tok.Str("error") : std::string();
+            Wh_Log(L"Discord RPC: token %s failed (HTTP %lu %s)", Utf8ToWide(grant).c_str(), res.status, Utf8ToWide(err).c_str());
+            Wh_SetStringValue(L"DiscordRpcAccessToken", L"");
+            if (strcmp(grant, "refresh_token") == 0) {
+                Wh_SetStringValue(L"DiscordRpcRefreshToken", L"");
+                if (pipe_ != INVALID_HANDLE_VALUE) StartAuthorize();
+            } else {
+                Notice(err == "invalid_client"  ? L"Discord: wrong client secret in Live Alerts settings"
+                       : err == "invalid_grant" ? L"Discord: check the app's redirect in Live Alerts settings"
+                                                : L"Discord sign-in failed; see the Windhawk log");
+                authBlocked_ = true;
+            }
+            return false;
+        }
+        const double unixNow = static_cast<double>(std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count());
+        const double expiresIn = tok.Num("expires_in", 604800.0);
+        Wh_SetStringValue(L"DiscordRpcTokenApp", Utf8ToWide(clientId_).c_str());
+        Wh_SetStringValue(L"DiscordRpcAccessToken", Utf8ToWide(access).c_str());
+        const std::string refresh = tok.Str("refresh_token");
+        if (!refresh.empty()) Wh_SetStringValue(L"DiscordRpcRefreshToken", Utf8ToWide(refresh).c_str());
+        Wh_SetStringValue(L"DiscordRpcTokenExpires", std::to_wstring(static_cast<long long>(unixNow + expiresIn)).c_str());
+        if (pipe_ == INVALID_HANDLE_VALUE) return true;
+        return Send("AUTHENTICATE", "{\"access_token\":\"" + JsonEscapeUtf8(access) + "\"}", Req::Authenticate);
+    }
+
+    void OnAuthenticated(const MiniJson::Value& d) {
+        authed_ = true;
+        bool voiceWrite = false;
+        if (const MiniJson::Value* scopes = d.Get("scopes"); scopes && scopes->IsArray()) {
+            for (const MiniJson::Value& s : scopes->arr) {
+                if (s.str == "rpc.voice.write") voiceWrite = true;
+            }
+        }
+        if (const MiniJson::Value* user = d.Get("user")) selfId_ = user->Str("id");
+        g_rpcVoiceReady.store(voiceWrite, std::memory_order_release);
+        Wh_Log(L"Discord RPC: signed in (voice control %s)", voiceWrite ? L"on" : L"off");
+        {
+            std::lock_guard lock(g_stateMutex);
+            g_state.discord.tier3Connected = true;
+            g_state.discord.localMute = false;
+            g_state.discord.localDeaf = false;
+            g_layoutDirty = true;
+        }
+        publishedConnected_ = true;
+        Subscribe("NOTIFICATION_CREATE");
+        Subscribe("VOICE_CHANNEL_SELECT");
+        Subscribe("VOICE_SETTINGS_UPDATE");
+        Send("GET_SELECTED_VOICE_CHANNEL", "{}", Req::GetSelectedVoice);
+        Send("GET_VOICE_SETTINGS", "{}", Req::GetVoiceSettings);
+    }
+
+    // ── messages ────────────────────────────────────────────────────────────
+    // Builds the same "unread" payload the Sunbird plugin used to send, so the
+    // alert, Recent messages list and thumbnail code stay in one place.
+    void OnNotification(const MiniJson::Value& d) {
+        if (!d.IsObject()) return;
+        const MiniJson::Value* message = d.Get("message");
+        static const MiniJson::Value kEmpty;
+        const MiniJson::Value& m = message ? *message : kEmpty;
+        const MiniJson::Value* author = m.Get("author");
+        if (author && !selfId_.empty() && author->Str("id") == selfId_) return;
+
+        // Title is "Author (#channel, Server)" for servers, "Author" or
+        // "Author (Group)" for DMs.
+        const std::string title = d.Str("title");
+        std::string where;
+        std::string titleName = title;
+        if (const size_t open = title.rfind(" ("); open != std::string::npos && !title.empty() && title.back() == ')') {
+            where = title.substr(open + 2, title.size() - open - 3);
+            titleName = title.substr(0, open);
+        }
+        const bool isDm = where.empty() || where[0] != '#';
+        std::string channelName, guildName;
+        if (!isDm) {
+            const size_t comma = where.find(", ");
+            channelName = where.substr(1, comma == std::string::npos ? std::string::npos : comma - 1);
+            if (comma != std::string::npos) guildName = where.substr(comma + 2);
+        }
+        std::string name = m.Str("nick");
+        if (name.empty() && author) name = author->Str("global_name");
+        if (name.empty() && author) name = author->Str("username");
+        if (name.empty()) name = titleName.empty() ? "Discord" : titleName;
+
+        std::string body = d.Str("body");
+        if (body.empty()) body = m.Str("content");
+
+        std::string attachFields;
+        if (const MiniJson::Value* atts = m.Get("attachments"); atts && atts->IsArray() && !atts->arr.empty()) {
+            const MiniJson::Value& a = atts->arr[0];
+            std::string fname = a.Str("filename");
+            if (fname.empty()) fname = "file";
+            std::string type = a.Str("content_type");
+            for (char& c : type) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+            const bool spoiler = _strnicmp(fname.c_str(), "SPOILER_", 8) == 0 ||
+                                 ((static_cast<long long>(a.Num("flags")) & 8) != 0);
+            const char* kind = type.rfind("image/", 0) == 0 ? "image" : (type.rfind("video/", 0) == 0 ? "video" : "file");
+            if (fname.size() > 80) fname.resize(80);
+            char sizeBuf[32] = {};
+            sprintf_s(sizeBuf, "%.0f", a.Num("size"));
+            attachFields = std::string(",\"attachKind\":\"") + kind + "\",\"attachName\":\"" + JsonEscapeUtf8(fname) +
+                           "\",\"attachSize\":" + sizeBuf + ",\"attachSpoiler\":" + (spoiler ? "true" : "false");
+            const std::string base = a.Str("proxy_url");
+            if (!spoiler && strcmp(kind, "file") != 0 && base.rfind("https://media.discordapp.net/", 0) == 0) {
+                const double w = a.Num("width"), h = a.Num("height");
+                int tw = 160, th = 120;
+                if (w > 0 && h > 0) {
+                    const double s = std::min({160.0 / w, 120.0 / h, 1.0});
+                    tw = std::max(1, static_cast<int>(std::lround(w * s)));
+                    th = std::max(1, static_cast<int>(std::lround(h * s)));
+                }
+                std::string url = base;
+                url += (base.find('?') == std::string::npos) ? "?" : ((base.back() == '?' || base.back() == '&') ? "" : "&");
+                url += "width=" + std::to_string(tw) + "&height=" + std::to_string(th);
+                if (strcmp(kind, "video") == 0) url += "&format=jpeg";
+                else if (type == "image/gif" || type == "image/webp") url += "&format=png";
+                attachFields += ",\"attachUrl\":\"" + JsonEscapeUtf8(url) + "\"";
+            }
+            if (body.empty()) body = spoiler ? "Spoiler attachment" : fname;
+        }
+        if (body.empty()) body = "New message";
+        if (body.size() > 320) body = body.substr(0, 320) + "...";
+
+        const std::string chanKey = d.Str("channel_id").empty() ? std::string("_") : d.Str("channel_id");
+        const double now = NowSeconds();
+        UnreadEntry& u = unreadByChannel_[chanKey];
+        u.count += 1;
+        u.at = now;
+
+        const std::string payload =
+            "{\"type\":\"unread\",\"count\":" + std::to_string(TotalUnread(now)) + ",\"isNew\":true,\"lastAuthor\":\"" +
+            JsonEscapeUtf8(name) + "\",\"lastChannel\":\"" + JsonEscapeUtf8(channelName) + "\",\"guildName\":\"" +
+            JsonEscapeUtf8(guildName) + "\",\"isDm\":" + (isDm ? "true" : "false") + ",\"preview\":\"" +
+            JsonEscapeUtf8(body) + "\"" + attachFields + "}";
+        HandleBridgePayload(payload);
+    }
+
+    struct UnreadEntry {
+        int count = 0;
+        double at = 0.0;
+    };
+
+    int TotalUnread(double now) {
+        int total = 0;
+        for (auto it = unreadByChannel_.begin(); it != unreadByChannel_.end();) {
+            if (now - it->second.at > 1800.0) {
+                it = unreadByChannel_.erase(it);
+            } else {
+                total += it->second.count;
+                ++it;
+            }
+        }
+        return total;
+    }
+
+    // RPC has no read receipts: once Discord is in front you have seen them.
+    void ClearUnreadIfDiscordInFront(double now) {
+        if (unreadByChannel_.empty() || now < nextUnreadCheck_) return;
+        nextUnreadCheck_ = now + 1.0;
+        bool front = false;
+        if (HWND fg = GetForegroundWindow()) {
+            DWORD pid = 0;
+            GetWindowThreadProcessId(fg, &pid);
+            std::wstring exe;
+            front = pid && ProcessImageNameForPid(pid, &exe) && IsDiscordProcessImage(exe);
+        }
+        const bool expired = TotalUnread(now) == 0;
+        if (!front && !expired) return;
+        unreadByChannel_.clear();
+        HandleBridgePayload("{\"type\":\"unread\",\"count\":0,\"isNew\":false,\"lastAuthor\":\"\",\"lastChannel\":\"\",\"guildName\":\"\",\"preview\":\"\"}");
+    }
+
+    // ── voice ───────────────────────────────────────────────────────────────
+    struct Member {
+        std::string id;
+        std::string name;
+        bool speaking = false;
+        bool mute = false;
+        bool deaf = false;
+    };
+
+    void OnVoiceChannelSelect(const std::string& channelId) {
+        if (channelId == voiceChannelId_) return;
+        if (!voiceChannelId_.empty()) {
+            const std::string args = "{\"channel_id\":\"" + JsonEscapeUtf8(voiceChannelId_) + "\"}";
+            for (const char* e : {"VOICE_STATE_CREATE", "VOICE_STATE_UPDATE", "VOICE_STATE_DELETE", "SPEAKING_START", "SPEAKING_STOP"}) {
+                Unsubscribe(e, args);
+            }
+        }
+        voiceChannelId_.clear();
+        voiceMembers_.clear();
+        voiceChannelName_.clear();
+        voiceGuildId_.clear();
+        if (channelId.empty()) {
+            PublishVoice();
+            return;
+        }
+        Send("GET_CHANNEL", "{\"channel_id\":\"" + JsonEscapeUtf8(channelId) + "\"}", Req::GetChannel);
+    }
+
+    void OnChannel(const MiniJson::Value& ch) {
+        if (!ch.IsObject()) {  // GET_SELECTED_VOICE_CHANNEL: null when not in a call
+            OnVoiceChannelSelect(std::string());
+            return;
+        }
+        const std::string id = ch.Str("id");
+        if (id.empty()) return;
+        if (id != voiceChannelId_) {
+            voiceChannelId_ = id;
+            const std::string args = "{\"channel_id\":\"" + JsonEscapeUtf8(id) + "\"}";
+            for (const char* e : {"VOICE_STATE_CREATE", "VOICE_STATE_UPDATE", "VOICE_STATE_DELETE", "SPEAKING_START", "SPEAKING_STOP"}) {
+                Subscribe(e, args);
+            }
+        }
+        voiceChannelName_ = ch.Str("name");
+        voiceGuildId_ = ch.Str("guild_id");
+        if (!voiceGuildId_.empty() && !guildNames_.contains(voiceGuildId_)) {
+            guildNames_[voiceGuildId_] = std::string();
+            Send("GET_GUILD", "{\"guild_id\":\"" + JsonEscapeUtf8(voiceGuildId_) + "\"}", Req::GetGuild);
+        }
+        voiceMembers_.clear();
+        if (const MiniJson::Value* states = ch.Get("voice_states"); states && states->IsArray()) {
+            for (const MiniJson::Value& s : states->arr) UpsertMember(s);
+        }
+        PublishVoice();
+    }
+
+    void UpsertMember(const MiniJson::Value& s) {
+        const MiniJson::Value* user = s.Get("user");
+        if (!user) return;
+        Member m;
+        m.id = user->Str("id");
+        if (m.id.empty()) return;
+        m.name = s.Str("nick");
+        if (m.name.empty()) m.name = user->Str("global_name");
+        if (m.name.empty()) m.name = user->Str("username");
+        if (const MiniJson::Value* vs = s.Get("voice_state")) {
+            m.mute = vs->Bool("self_mute") || vs->Bool("mute") || vs->Bool("suppress");
+            m.deaf = vs->Bool("self_deaf") || vs->Bool("deaf");
+        }
+        for (Member& old : voiceMembers_) {
+            if (old.id == m.id) {
+                m.speaking = old.speaking;
+                old = std::move(m);
+                return;
+            }
+        }
+        if (voiceMembers_.size() < 99) voiceMembers_.push_back(std::move(m));
+    }
+
+    void PublishVoice() {
+        std::lock_guard lock(g_stateMutex);
+        DiscordSnapshot& d = g_state.discord;
+        d.tier3Connected = true;
+        d.voiceConnected = !voiceChannelId_.empty();
+        d.voiceChannel = Utf8ToWide(voiceChannelName_);
+        auto g = guildNames_.find(voiceGuildId_);
+        d.voiceGuild = (g != guildNames_.end()) ? Utf8ToWide(g->second) : std::wstring();
+        d.members.clear();
+        if (d.voiceConnected) {
+            for (const Member& m : voiceMembers_) {
+                DiscordMemberInfo info;
+                info.id = Utf8ToWide(m.id);
+                info.name = Utf8ToWide(m.name);
+                info.speaking = m.speaking;
+                info.muted = m.mute;
+                info.deafened = m.deaf;
+                if (!info.name.empty()) d.members.push_back(std::move(info));
+            }
+        }
+        g_layoutDirty = true;
+    }
+
+    void OnVoiceSettings(const MiniJson::Value& d) {
+        if (!d.IsObject()) return;
+        selfMute_ = d.Bool("mute", selfMute_);
+        selfDeaf_ = d.Bool("deaf", selfDeaf_);
+        std::lock_guard lock(g_stateMutex);
+        g_state.discord.selfMute = selfMute_;
+        g_state.discord.selfDeaf = selfDeaf_;
+        g_state.discord.localMute = false;
+        g_state.discord.localDeaf = false;
+        g_layoutDirty = true;
+    }
+
+    // Mute / Deafen / Leave clicked on the island: set it in Discord directly,
+    // so the buttons always match Discord (no keybinds, no focus stealing).
+    void RunVoiceRequests() {
+        const int req = g_rpcVoiceRequest.exchange(0, std::memory_order_acq_rel);
+        if (!req) return;
+        if (req & kRpcToggleMute) {
+            // Same as Discord: unmuting while deafened also undeafens.
+            if (selfDeaf_) Send("SET_VOICE_SETTINGS", "{\"deaf\":false,\"mute\":false}", Req::Other);
+            else Send("SET_VOICE_SETTINGS", selfMute_ ? "{\"mute\":false}" : "{\"mute\":true}", Req::Other);
+        }
+        if (req & kRpcToggleDeaf) {
+            Send("SET_VOICE_SETTINGS", selfDeaf_ ? "{\"deaf\":false}" : "{\"deaf\":true}", Req::Other);
+        }
+        if (req & kRpcLeaveVoice) {
+            Send("SELECT_VOICE_CHANNEL", "{\"channel_id\":null}", Req::Other);
+        }
+    }
+
+    // ── helpers ─────────────────────────────────────────────────────────────
+    static std::string ReadValue(const wchar_t* name) {
+        wchar_t buf[2048] = {};
+        Wh_GetStringValue(name, buf, ARRAYSIZE(buf));
+        return WideToUtf8(buf);
+    }
+
+    static void Notice(const wchar_t* text) {
+        std::lock_guard lock(g_stateMutex);
+        g_state.discord.statusNotice = Loc(text);
+        g_state.discord.statusNoticeExpiresAt = NowSeconds() + 6.0;
+        g_layoutDirty = true;
+    }
+
+    HANDLE pipe_ = INVALID_HANDLE_VALUE;
+    OVERLAPPED readOv_{};
+    OVERLAPPED writeOv_{};
+    std::vector<char> readBuf_;
+    bool readPending_ = false;
+    std::string acc_;
+    std::unordered_map<std::string, Req> pending_;
+    uint64_t nonce_ = 0;
+    double nextConnectAt_ = 0.0;
+
+    std::wstring configKey_;
+    std::string clientId_, secret_, redirect_;
+    bool authorizeAsked_ = false;
+    bool authBlocked_ = false;
+    bool authed_ = false;
+    bool publishedConnected_ = false;
+    std::string selfId_;
+
+    std::unordered_map<std::string, UnreadEntry> unreadByChannel_;
+    double nextUnreadCheck_ = 0.0;
+
+    std::string voiceChannelId_, voiceChannelName_, voiceGuildId_;
+    std::vector<Member> voiceMembers_;
+    std::unordered_map<std::string, std::string> guildNames_;
+    bool selfMute_ = false;
+    bool selfDeaf_ = false;
+};
+
 // ── Tier 3: Localhost WebSocket + HTTP Bridge Server ─────────────────────────
 class BridgeServer {
    public:
@@ -13998,6 +15073,7 @@ DWORD WINAPI DiscordThreadProc(void*) {
                      IID_PPV_ARGS(&cachedEnumerator));
     DiscordModule::CachedDiscordWindow winCache;
     DiscordModule::IpcPresenceClient ipcClient;
+    DiscordModule::RpcEventClient rpcClient;
     DiscordModule::BridgeServer bridge;
     double nextTier1Poll = 0.0;
 
@@ -14005,6 +15081,7 @@ DWORD WINAPI DiscordThreadProc(void*) {
         if (g_deepSleeping.load(std::memory_order_acquire)) {
             bridge.Stop();
             ipcClient.Disconnect();
+            rpcClient.Disconnect();
             if (!WaitWhileDeepSleeping()) {
                 break;
             }
@@ -14018,6 +15095,7 @@ DWORD WINAPI DiscordThreadProc(void*) {
         if (!settings.discordEnabled) {
             bridge.Stop();
             ipcClient.Disconnect();
+            rpcClient.Disconnect();
             HANDLE waits[2] = {g_stopEvent, g_discordWakeEvent};
             WaitForMultipleObjects(g_discordWakeEvent ? 2 : 1, waits, FALSE, 2000);
             continue;
@@ -14074,20 +15152,23 @@ DWORD WINAPI DiscordThreadProc(void*) {
             }
         }
         ipcClient.Sync(settings, ipcView, now);
+        rpcClient.Sync(settings, NowSeconds());
 
         // Event-driven wait: wakes immediately on stop, manual refresh, or incoming
         // socket traffic (WSAEventSelect), avoiding 20Hz busy polling while idle.
-        HANDLE waits[3];
+        HANDLE waits[4];
         DWORD waitCount = 0;
         waits[waitCount++] = g_stopEvent;
         if (g_discordWakeEvent) waits[waitCount++] = g_discordWakeEvent;
         if (HANDLE netWait = bridge.WaitHandle()) waits[waitCount++] = netWait;
+        if (HANDLE rpcWait = rpcClient.WaitHandle()) waits[waitCount++] = rpcWait;
         const DWORD waitMs = discordTabOpen ? 350 : (wantIpc ? 500 : 1000);
         WaitForMultipleObjects(waitCount, waits, FALSE, waitMs);
     }
 
     bridge.Stop();
     ipcClient.Disconnect();
+    rpcClient.Disconnect();
     cachedEnumerator.Reset();
     if (SUCCEEDED(hrCo)) {
         CoUninitialize();
@@ -15908,7 +16989,7 @@ void ShowContextMenu(HWND hwnd, POINT screenPoint) {
             std::lock_guard lock(g_stateMutex);
             ds = g_state.discord;
         }
-        const bool tier3Ready = g_settings.discordTier3BridgeEnabled && ds.tier3Connected;
+        const bool tier3Ready = g_settings.discordLiveEvents && ds.tier3Connected;
         (void)tier3Ready;
         const bool canKeybind = g_settings.discordQuickKeybinds && ds.running;
         HMENU discordMenu = CreatePopupMenu();
@@ -17738,8 +18819,10 @@ class Renderer {
         std::wstring headerLabel = hasNotice
             ? d.statusNotice
             : (d.isPhoenix ? std::wstring(L"Discord Phoenix") : std::wstring(L"Discord"));
-        if (!hasNotice && d.tier3Connected) {
-            headerLabel += L"  \u00b7  Sunbird";
+        if (!hasNotice && d.tier3Connected && d.unreadCount > 0) {
+            headerLabel += L"  \u00b7  Live  (" + std::to_wstring(d.unreadCount) + L")";
+        } else if (!hasNotice && d.tier3Connected) {
+            headerLabel += L"  \u00b7  Live";
         } else if (!hasNotice && d.unreadCount > 0) {
             headerLabel += L"  (" + std::to_wstring(d.unreadCount) + L")";
         }
@@ -17781,7 +18864,7 @@ class Renderer {
             rect.right - DiscordLayout::kPadX, rect.top + DiscordLayout::kCardBottom);
         DrawCard(cardR, 11.0f);
 
-        const bool tier3Voice = settings.discordTier3BridgeEnabled && settings.discordTier3VoiceChannelCard &&
+        const bool tier3Voice = settings.discordLiveEvents && settings.discordTier3VoiceChannelCard &&
                                 d.tier3Connected && d.voiceConnected;
         if (tier3Voice) {
             const D2D1_RECT_F leaveR = toDraw(DiscordLeaveBtnRect(w));
@@ -17868,7 +18951,7 @@ class Renderer {
             }
 
             std::wstring statusText;
-            const bool hasTier3Unread = settings.discordTier3BridgeEnabled && settings.discordTier3UnreadMentions &&
+            const bool hasTier3Unread = settings.discordLiveEvents && settings.discordTier3UnreadMentions &&
                                         d.tier3Connected && !d.unreadPreview.empty();
             if (hasTier3Unread) {
                 statusText = (!d.unreadAuthor.empty() ? (d.unreadAuthor + L": ") : L"") + d.unreadPreview;
@@ -17936,10 +19019,10 @@ class Renderer {
                 }
             } else if (smallTextFormat_) {
                 mutedBrush_->SetOpacity(0.62f);
-                const wchar_t* hint = (settings.discordTier3BridgeEnabled && !d.tier3Connected)
-                    ? Loc(L"Sunbird bridge waiting on port")
+                const wchar_t* hint = (settings.discordLiveEvents && !d.tier3Connected)
+                    ? Loc(L"Waiting for Discord to approve Live Alerts")
                     : (d.running ? Loc(L"Join voice or play audio for volume slider")
-                                 : Loc(L"Click Open or Enable Sunbird Bridge in Settings"));
+                                 : Loc(L"Click Open to start Discord"));
                 target_->DrawTextW(hint, static_cast<UINT32>(wcslen(hint)), smallTextFormat_.Get(),
                                    D2D1::RectF(cardR.left + 12.0f, cardR.top + 42.0f, cardR.right - 12.0f, cardR.bottom - 8.0f),
                                    mutedBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
@@ -18002,7 +19085,7 @@ class Renderer {
     }
 
     // Second Discord tab, shown while Discord is running: recent DMs/mentions
-    // (from Windows toasts and the Sunbird bridge), the channel you're viewing,
+    // (from Windows toasts and Discord RPC), the channel you're viewing,
     // and a voice summary. A click anywhere on it focuses Discord.
     void DrawDiscordActivityDashboard(const SharedState& state, D2D1_RECT_F rect,
                                       const Settings& settings, double now) {
@@ -26924,7 +28007,7 @@ std::vector<IslandKind> ChooseActivities(const SharedState& state, const Setting
         activities.push_back(IslandKind::Lookup);
     }
 
-    if (settings.discordEnabled && settings.discordTier3BridgeEnabled &&
+    if (settings.discordEnabled && settings.discordLiveEvents &&
         settings.discordTier3IncomingCalls && state.discord.incomingCall &&
         now < state.discord.callExpiresAt) {
         activities.push_back(IslandKind::DiscordCall);
@@ -28881,7 +29964,9 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                             DiscordModule::ToggleDiscordAppMute();
                             return 0;
                         case DiscordHitTarget::LeaveVoice:
-                            DiscordModule::QueueBridgeCommand("{\"cmd\":\"disconnect_voice\"}");
+                            if (!DiscordModule::RequestRpcVoiceAction(DiscordModule::kRpcLeaveVoice)) {
+                                DiscordModule::QueueBridgeCommand("{\"cmd\":\"disconnect_voice\"}");
+                            }
                             return 0;
                         case DiscordHitTarget::ToggleMute:
                             DiscordModule::TriggerMuteAction(upSettings);
